@@ -17,6 +17,7 @@ import {
   Monitor,
   Copy,
   Check,
+  Download,
 } from 'lucide-react'
 
 function ViewerControls({
@@ -41,6 +42,7 @@ function ViewerControls({
   generationId,
   assetName,
   onSelectModel,
+  onDownload,
 }) {
   const [showInfoPanel, setShowInfoPanel] = useState(false)
   const [showModelPicker, setShowModelPicker] = useState(false)
@@ -116,6 +118,25 @@ Source: ${modelStats.url || currentModelUrl}`
     navigator.clipboard.writeText(specsText)
     setCopiedSpecs(true)
     setTimeout(() => setCopiedSpecs(false), 2000)
+  }
+
+  function handleDownload() {
+    if (onDownload) {
+      onDownload(currentModelUrl, assetName, modelStats?.format)
+      return
+    }
+    if (!currentModelUrl) return
+    const a = document.createElement('a')
+    a.href = currentModelUrl
+    const ext = modelStats?.format?.toLowerCase() || currentModelUrl.split('.').pop() || 'glb'
+    const name = (assetName || 'polygen-model')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+    a.download = `${name}.${ext}`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
   }
 
   return (
@@ -394,6 +415,19 @@ Source: ${modelStats.url || currentModelUrl}`
           <Info size={15} />
         </button>
 
+        {/* Download Model Button (Task 1 & 4) */}
+        {currentModelUrl && (
+          <button
+            type="button"
+            className="viewer-tool-btn"
+            onClick={handleDownload}
+            title={`Download Model (${currentModelUrl.split('.').pop()?.toUpperCase() || 'GLB'})`}
+            aria-label="Download 3D Model"
+          >
+            <Download size={15} />
+          </button>
+        )}
+
         {/* Fullscreen Toggle (Task 1) */}
         <button
           type="button"
@@ -430,6 +464,17 @@ Source: ${modelStats.url || currentModelUrl}`
                 >
                   {copiedSpecs ? <Check size={12} className="text-green" /> : <Copy size={12} />}
                   <span>{copiedSpecs ? 'Copied!' : 'Copy'}</span>
+                </button>
+              )}
+              {currentModelUrl && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs text-accent"
+                  onClick={handleDownload}
+                  title="Download 3D model file"
+                >
+                  <Download size={12} />
+                  <span>Download</span>
                 </button>
               )}
               <button

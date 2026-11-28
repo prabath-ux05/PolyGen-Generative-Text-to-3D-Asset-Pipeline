@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Zap, Info } from 'lucide-react'
+import { ArrowRight, Zap, Info, Download } from 'lucide-react'
 import StatsCard from '../../components/StatsCard/StatsCard.jsx'
 import PromptInput from '../../components/PromptInput/PromptInput.jsx'
 import RecentAssets from '../../components/RecentAssets/RecentAssets.jsx'
@@ -202,6 +202,26 @@ function Dashboard() {
     })
   }
 
+  function handleDownloadModel(url = activeModelUrl, name, format) {
+    if (!url) return
+    const ext = format || (url.endsWith('.glb') ? 'glb' : 'obj')
+    const filename = (name || currentJob?.prompt?.slice(0, 24) || 'polygen-model')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${filename}.${ext}`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    showToast({
+      title: 'Downloading 3D Asset',
+      message: `File saved as ${filename}.${ext}`,
+      type: 'success',
+    })
+  }
+
   return (
     <div className="dashboard">
       {/* ── Hero Header ── */}
@@ -241,6 +261,7 @@ function Dashboard() {
             }}
             onSimulatePipeline={handleSimulateDemo}
             onRetry={() => handleGenerate(currentJob.prompt, currentJob.output_format)}
+            onDownload={handleDownloadModel}
           />
         )}
       </section>
@@ -264,11 +285,29 @@ function Dashboard() {
       {/* ── 3D Preview Area ── */}
       <section className="dashboard-section" id="dashboard-viewer-section">
         <div className="dashboard-section-header">
-          <h2 className="section-title">Interactive 3D Viewer</h2>
-          <button className="btn btn-secondary btn-sm" onClick={() => navigate('/create')}>
-            Open Full Studio
-            <ArrowRight size={13} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <h2 className="section-title">Interactive 3D Viewer</h2>
+            <span className="badge badge-purple" style={{ fontSize: '11px', textTransform: 'uppercase' }}>
+              {activeModelUrl?.split('.').pop() || 'GLB'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {activeModelUrl && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => handleDownloadModel(activeModelUrl, currentJob?.prompt, currentJob?.output_format)}
+                title="Download currently loaded 3D model asset"
+              >
+                <Download size={13} />
+                Download Model
+              </button>
+            )}
+            <button className="btn btn-secondary btn-sm" onClick={() => navigate('/create')}>
+              Open Full Studio
+              <ArrowRight size={13} />
+            </button>
+          </div>
         </div>
         <div className="dashboard-preview-area" style={{ height: '500px' }}>
           <ModelViewer
@@ -276,6 +315,7 @@ function Dashboard() {
             generationId={currentJob?.job_id || 'sample-model-preview'}
             assetName={currentJob?.prompt ? currentJob.prompt.slice(0, 24) : 'Sample Crystal'}
             height="500px"
+            onDownload={handleDownloadModel}
           />
         </div>
       </section>

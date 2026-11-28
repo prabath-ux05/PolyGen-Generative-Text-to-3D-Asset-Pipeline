@@ -121,6 +121,7 @@ function ModelViewer({
   generationId = null,
   assetName = null,
   onModelLoaded: parentOnLoaded,
+  onDownload = null,
   height = '480px',
   className = '',
 }) {
@@ -347,6 +348,7 @@ function ModelViewer({
         generationId={generationId}
         assetName={assetName}
         onSelectModel={handleSelectModel}
+        onDownload={onDownload}
       />
 
       {/* Navigation Hint */}

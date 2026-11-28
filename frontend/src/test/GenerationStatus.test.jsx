@@ -65,6 +65,27 @@ describe('GenerationStatusPanel Component', () => {
     expect(onViewIn3D).toHaveBeenCalledWith('/models/sample-crystal.obj')
   })
 
+  it('renders completed status with Download Model action when onDownload is supplied', () => {
+    const onDownload = vi.fn()
+    const job = {
+      job_id: 'task-comp-002',
+      status: 'completed',
+      prompt: 'A sci-fi crystal',
+      model_url: '/models/sample-crystal.obj',
+      created_at: new Date().toISOString(),
+      output_format: 'glb',
+      is_mock: false,
+    }
+
+    render(<GenerationStatusPanel job={job} onDownload={onDownload} />)
+
+    const downloadBtn = screen.getByRole('button', { name: /download model/i })
+    expect(downloadBtn).toBeInTheDocument()
+
+    fireEvent.click(downloadBtn)
+    expect(onDownload).toHaveBeenCalledWith('/models/sample-crystal.obj', 'A sci-fi crystal', 'glb')
+  })
+
   it('renders failed status with error message and retry button', () => {
     const onRetry = vi.fn()
     const job = {

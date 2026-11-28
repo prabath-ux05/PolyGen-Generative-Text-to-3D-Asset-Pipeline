@@ -27,7 +27,7 @@ function CreateModel() {
   const passedAsset = location.state?.asset || null
 
   const [quality, setQuality]   = useState('Standard')
-  const [format, setFormat]     = useState('OBJ')
+  const [format, setFormat]     = useState('GLB')
   const [style, setStyle]       = useState('Realistic')
   const [polyTarget, setPolyTarget] = useState(10000)
   const [isGenerating, setIsGenerating] = useState(false)

@@ -10,6 +10,7 @@ import {
   Box,
   Eye,
   Info,
+  Download,
 } from 'lucide-react'
 import './GenerationStatusPanel.css'
 
@@ -29,6 +30,7 @@ export function GenerationStatusPanel({
   onViewIn3D,
   onSimulatePipeline,
   onRetry,
+  onDownload,
 }) {
   if (!job) return null
 
@@ -175,14 +177,27 @@ export function GenerationStatusPanel({
       {/* ── Action Buttons ── */}
       <div className="gen-status-footer">
         {isCompleted && (
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => onViewIn3D && onViewIn3D(job.model_url || '/models/sample-crystal.obj')}
-          >
-            <Eye size={13} />
-            Inspect in 3D Viewer
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onViewIn3D && onViewIn3D(job.model_url || '/models/sample-crystal.obj')}
+            >
+              <Eye size={13} />
+              Inspect in 3D Viewer
+            </button>
+            {onDownload && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onDownload(job.model_url || '/models/sample-crystal.obj', job.prompt, job.output_format)}
+                title="Download 3D model asset"
+              >
+                <Download size={13} />
+                Download Model ({job.output_format ? String(job.output_format).toUpperCase() : 'GLB'})
+              </button>
+            )}
+          </>
         )}
 
         {isUnavailable && onSimulatePipeline && (
