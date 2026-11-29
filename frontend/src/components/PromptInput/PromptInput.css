@@ -235,6 +235,24 @@
   box-shadow: 0 0 10px rgba(124, 92, 252, 0.35);
 }
 
+.format-btn-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.format-unavailable-tag {
+  font-size: 9px;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.1);
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+}
+
 .prompt-generate-btn {
   min-width: 170px;
   position: relative;

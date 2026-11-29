@@ -9,7 +9,9 @@ const MIN_CHARS = MIN_PROMPT_LENGTH
 
 function PromptInput({ onGenerate, isProcessing = false, defaultFormat = 'glb' }) {
   const [prompt, setPrompt] = useState('')
-  const [outputFormat, setOutputFormat] = useState(defaultFormat)
+  const [outputFormat, setOutputFormat] = useState(
+    defaultFormat === OutputFormat.OBJ ? OutputFormat.GLB : defaultFormat || OutputFormat.GLB
+  )
   const [isFocused, setIsFocused] = useState(false)
   const [validationError, setValidationError] = useState('')
   const textareaRef = useRef(null)
@@ -151,18 +153,20 @@ function PromptInput({ onGenerate, isProcessing = false, defaultFormat = 'glb' }
                 className={`prompt-format-btn ${outputFormat === OutputFormat.GLB ? 'format-btn-active' : ''}`}
                 onClick={() => setOutputFormat(OutputFormat.GLB)}
                 disabled={isProcessing}
-                title="Target GLTF/GLB (Web & Realtime ready)"
+                title="Target GLTF/GLB (Production textured 3D asset - Supported)"
+                aria-pressed={outputFormat === OutputFormat.GLB}
               >
                 GLB
               </button>
               <button
                 type="button"
-                className={`prompt-format-btn ${outputFormat === OutputFormat.OBJ ? 'format-btn-active' : ''}`}
-                onClick={() => setOutputFormat(OutputFormat.OBJ)}
-                disabled={isProcessing}
-                title="Target Wavefront OBJ (Classic geometry)"
+                className="prompt-format-btn format-btn-disabled"
+                disabled
+                title="OBJ format generation is currently not supported by the pipeline. GLB is the active generation format."
+                aria-label="OBJ format (unsupported by pipeline)"
               >
                 OBJ
+                <span className="format-unavailable-tag">Pending</span>
               </button>
             </div>
 

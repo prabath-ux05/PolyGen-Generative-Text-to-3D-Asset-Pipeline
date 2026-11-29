@@ -108,19 +108,42 @@ describe('PromptInput and Prompt Validation', () => {
     expect(generateBtn).toBeDisabled()
   })
 
-  it('allows format selection between GLB and OBJ', () => {
+  it('defaults to GLB format and does not offer OBJ as a working option', () => {
     const onGenerate = vi.fn()
     render(<PromptInput onGenerate={onGenerate} defaultFormat="glb" />)
 
-    const objFormatBtn = screen.getByRole('button', { name: /^OBJ$/i })
-    fireEvent.click(objFormatBtn)
+    // GLB should be active and selected
+    const glbBtn = screen.getByRole('button', { name: /^GLB/i })
+    expect(glbBtn).toHaveClass('format-btn-active')
+    expect(glbBtn).not.toBeDisabled()
 
+    // OBJ should be disabled with pending notice because backend pipeline rejects OBJ requests
+    const objBtn = screen.getByRole('button', { name: /OBJ/i })
+    expect(objBtn).toBeDisabled()
+    expect(objBtn).toHaveClass('format-btn-disabled')
+    expect(screen.getByText(/pending/i)).toBeInTheDocument()
+
+    // Submitting generates with GLB
     const textarea = screen.getByRole('textbox', { name: /3d model description prompt/i })
     fireEvent.change(textarea, { target: { value: 'Sci-fi hovercar asset' } })
 
     const generateBtn = screen.getByRole('button', { name: /generate 3d/i })
     fireEvent.click(generateBtn)
 
-    expect(onGenerate).toHaveBeenCalledWith('Sci-fi hovercar asset', 'obj')
+    expect(onGenerate).toHaveBeenCalledWith('Sci-fi hovercar asset', 'glb')
+  })
+
+  it('allows clearing the prompt text and resets validation error', () => {
+    render(<PromptInput onGenerate={vi.fn()} />)
+
+    const textarea = screen.getByRole('textbox', { name: /3d model description prompt/i })
+    fireEvent.change(textarea, { target: { value: 'Some draft prompt text' } })
+    expect(textarea.value).toBe('Some draft prompt text')
+
+    const clearBtn = screen.getByRole('button', { name: /clear prompt/i })
+    expect(clearBtn).toBeInTheDocument()
+    fireEvent.click(clearBtn)
+
+    expect(textarea.value).toBe('')
   })
 })

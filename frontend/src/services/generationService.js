@@ -35,6 +35,18 @@ export class GenerationApiError extends Error {
   }
 }
 
+export class BadRequestError extends GenerationApiError {
+  constructor(detail = 'Bad request (HTTP 400).', status = 400) {
+    const message = Array.isArray(detail)
+      ? detail.map((e) => e.msg || e.message).join('; ')
+      : typeof detail === 'string'
+      ? detail
+      : 'Invalid generation request parameters.'
+    super(message, status, detail)
+    this.name = 'BadRequestError'
+  }
+}
+
 export class ValidationError extends GenerationApiError {
   constructor(detail, status = 422) {
     const message = Array.isArray(detail)
@@ -63,14 +75,22 @@ export class NetworkError extends GenerationApiError {
 }
 
 /**
- * Resolves the API base URL from Vite environment variables or defaults to relative proxy URL.
+ * Resolves the API base URL from Vite environment variables or defaults to http://localhost:8000.
  */
 export function getApiBaseUrl() {
   const envUrl = import.meta.env.VITE_API_BASE_URL
   if (envUrl && typeof envUrl === 'string') {
     return envUrl.replace(/\/$/, '')
   }
-  return '' // Uses Vite dev proxy '/api' configured in vite.config.js
+  return 'http://localhost:8000'
+}
+
+/**
+ * Resolves the binary model asset download/stream URL for a given job ID.
+ */
+export function getAssetUrl(jobId) {
+  const baseUrl = getApiBaseUrl()
+  return `${baseUrl}/api/v1/generations/${jobId}/asset`
 }
 
 /**
@@ -186,6 +206,17 @@ export async function submitGeneration({ prompt, outputFormat = OutputFormat.GLB
   }
 
   // Handle Response Status Codes
+  if (response.status === 400) {
+    let errorDetail = 'Bad request (HTTP 400)'
+    try {
+      const errorJson = await response.json()
+      if (errorJson?.detail) errorDetail = errorJson.detail
+    } catch {
+      // Use default
+    }
+    throw new BadRequestError(errorDetail, 400)
+  }
+
   if (response.status === 503) {
     let detailMsg = 'Text-to-3D generation engine is not yet integrated.'
     try {

@@ -9,6 +9,7 @@ import { useAssets } from '../../context/AssetContext.jsx'
 import {
   submitGeneration,
   simulateMockGeneration,
+  BadRequestError,
   ServiceUnavailableError,
   ValidationError,
   NetworkError,
@@ -119,6 +120,22 @@ function CreateModel() {
           message: 'Text-to-3D generation engine is not yet integrated.',
           type: 'warning',
           duration: 6000,
+        })
+      } else if (err instanceof BadRequestError) {
+        setCurrentJob({
+          job_id: 'Bad Request (HTTP 400)',
+          prompt: promptText,
+          output_format: targetFormat,
+          status: 'failed',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          error_message: err.message,
+          is_mock: false,
+        })
+        showToast({
+          title: 'Bad Request (400)',
+          message: err.message,
+          type: 'error',
         })
       } else if (err instanceof ValidationError) {
         setCurrentJob({

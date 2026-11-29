@@ -10,6 +10,10 @@ import { useToast } from '../../context/ToastContext.jsx'
 import {
   submitGeneration,
   simulateMockGeneration,
+  getGenerationStatus,
+  getAssetUrl,
+  getApiBaseUrl,
+  BadRequestError,
   ServiceUnavailableError,
   ValidationError,
   NetworkError,
@@ -24,17 +28,86 @@ function Dashboard() {
   const [activeModelUrl, setActiveModelUrl] = useState('/models/sample-crystal.obj')
   const [currentJob, setCurrentJob] = useState(null)
   const abortControllerRef = useRef(null)
+  const pollingTimerRef = useRef(null)
+
+  function stopPolling() {
+    if (pollingTimerRef.current) {
+      clearInterval(pollingTimerRef.current)
+      pollingTimerRef.current = null
+    }
+  }
 
   useEffect(() => {
     return () => {
+      stopPolling()
       if (abortControllerRef.current) {
         abortControllerRef.current.abort()
       }
     }
   }, [])
 
+  function startStatusPolling(jobId, signal) {
+    stopPolling()
+    let attempts = 0
+    const maxAttempts = 30 // Poll for up to 75s (30 * 2.5s)
+
+    pollingTimerRef.current = setInterval(async () => {
+      attempts += 1
+      if (attempts > maxAttempts || signal?.aborted) {
+        stopPolling()
+        setIsGenerating(false)
+        return
+      }
+
+      try {
+        const result = await getGenerationStatus(jobId, { signal })
+        if (!result?.available || !result.data) {
+          return
+        }
+
+        const jobData = result.data
+        setCurrentJob((prev) => ({
+          ...prev,
+          status: jobData.status,
+          updated_at: jobData.updated_at || new Date().toISOString(),
+          error_message: jobData.error_message || null,
+        }))
+
+        if (jobData.status === 'completed') {
+          stopPolling()
+          setIsGenerating(false)
+          const assetUrl = jobData.model_url
+            ? (jobData.model_url.startsWith('http')
+                ? jobData.model_url
+                : `${getApiBaseUrl()}${jobData.model_url}`)
+            : getAssetUrl(jobId)
+          setActiveModelUrl(assetUrl)
+          showToast({
+            title: '3D Model Generation Complete!',
+            message: 'Model loaded into interactive 3D viewer.',
+            type: 'success',
+          })
+        } else if (jobData.status === 'failed') {
+          stopPolling()
+          setIsGenerating(false)
+          showToast({
+            title: 'Generation Failed',
+            message: jobData.error_message || 'Pipeline execution failed.',
+            type: 'error',
+          })
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') {
+          stopPolling()
+        }
+      }
+    }, 2500)
+  }
+
   async function handleGenerate(promptText, outputFormat = 'glb') {
+    if (isGenerating) return
     setIsGenerating(true)
+    stopPolling()
 
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
@@ -67,8 +140,6 @@ function Dashboard() {
         signal: controller.signal,
       })
 
-      // In future when backend completes generation job
-      setIsGenerating(false)
       const jobResponse = {
         job_id: response.job_id || 'live-job-' + Date.now(),
         prompt: response.prompt || promptText,
@@ -81,12 +152,20 @@ function Dashboard() {
       }
       setCurrentJob(jobResponse)
       showToast({
-        title: 'Backend Job Dispatched',
+        title: 'Backend Request Accepted (202)',
         message: `Task ID: ${jobResponse.job_id}`,
         type: 'success',
       })
+
+      // Backend does not return 3D model immediately - poll status if pending or processing
+      if (response.job_id && (jobResponse.status === 'pending' || jobResponse.status === 'processing')) {
+        startStatusPolling(response.job_id, controller.signal)
+      } else {
+        setIsGenerating(false)
+      }
     } catch (err) {
       setIsGenerating(false)
+      stopPolling()
       if (err.name === 'AbortError') return
 
       if (err instanceof ServiceUnavailableError || err.status === 503) {
@@ -106,6 +185,22 @@ function Dashboard() {
           message: 'Text-to-3D generation engine is not yet integrated.',
           type: 'warning',
           duration: 6000,
+        })
+      } else if (err instanceof BadRequestError) {
+        setCurrentJob({
+          job_id: 'Bad Request (HTTP 400)',
+          prompt: promptText,
+          output_format: outputFormat,
+          status: 'failed',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          error_message: err.message,
+          is_mock: false,
+        })
+        showToast({
+          title: 'Bad Request (400)',
+          message: err.message,
+          type: 'error',
         })
       } else if (err instanceof ValidationError) {
         setCurrentJob({
