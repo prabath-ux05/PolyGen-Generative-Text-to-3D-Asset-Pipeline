@@ -131,9 +131,14 @@ class GenerationPipelineOrchestrator:
 
         try:
             # 2. Format validation check (Stage 2 supports GLB)
-            if output_format != OutputFormat.GLB:
+            format_value = (
+                output_format.value
+                if hasattr(output_format, "value")
+                else str(output_format)
+            )
+            if output_format != OutputFormat.GLB and format_value.lower() != "glb":
                 raise PipelineExecutionError(
-                    f"Format '{output_format.value}' is not yet supported for textured pipeline export. "
+                    f"Format '{format_value}' is not yet supported for textured pipeline export. "
                     "Only GLB format is supported in this stage."
                 )
 
@@ -176,7 +181,7 @@ class GenerationPipelineOrchestrator:
             # 8. GLB mesh export
             export_path = self.exporter.export(
                 mesh=uv_mesh,
-                file_format=output_format.value,
+                file_format=format_value.lower(),
                 filename=str(parsed_id),
             )
 

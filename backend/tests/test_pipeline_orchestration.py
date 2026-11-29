@@ -1,5 +1,6 @@
 """Focused integration tests for the Text-to-3D pipeline orchestrator and asset delivery."""
 
+import math
 import sys
 import threading
 import time
@@ -652,4 +653,174 @@ def test_dynamic_output_dir_and_injected_exporter_retrieval(tmp_path):
         adapter_name="synthetic",
     )
     assert injected.export_called is True
+
+
+# ==============================================================================
+# 5. Real Mesh Post-Processing & GLB Integration Tests (Phase 6)
+# ==============================================================================
+
+
+def test_real_mesh_post_processing_and_glb_export(tmp_path):
+    """Verify post-processing pipeline on complex geometry with vertex colors exporting to valid GLB."""
+    from ai_generation.exporter import MeshExporter
+    from mesh_processing.mesh_inspector import inspect_mesh
+    from mesh_processing.uv_mapper import generate_uv
+    from texture_engine.material_builder import build_pbr_material
+    import numpy as np
+
+    # Construct complex geometry with vertex colors mimicking neural Shap-E output
+    base_mesh = trimesh.creation.icosphere(subdivisions=4, radius=1.0)
+    num_verts = len(base_mesh.vertices)
+    num_faces = len(base_mesh.faces)
+    assert num_verts > 2000
+    assert num_faces > 4000
+
+    # Attach stone-like RGB vertex colors
+    colors = np.full((num_verts, 4), [60, 62, 65, 255], dtype=np.uint8)
+    base_mesh.visual.vertex_colors = colors
+
+    # 1. Quality inspection
+    inspection = inspect_mesh(base_mesh)
+    assert inspection["vertex_count"] == num_verts
+    assert inspection["face_count"] == num_faces
+    assert inspection["is_watertight"] is True
+    assert math.isfinite(inspection["surface_area"])
+
+    # 2. Planar UV generation
+    uv_mesh = generate_uv(base_mesh)
+    assert hasattr(uv_mesh.visual, "uv")
+    assert uv_mesh.visual.uv.shape == (num_verts, 2)
+    assert np.isfinite(uv_mesh.visual.uv).all()
+    assert float(uv_mesh.visual.uv.min()) >= 0.0
+    assert float(uv_mesh.visual.uv.max()) <= 1.0
+
+    # 3. PBR material synthesis
+    material = build_pbr_material(
+        name="PolyGen_Mat_RealMeshTest",
+        base_color_factor=(210, 195, 175, 255),
+        metallic_factor=0.2,
+        roughness_factor=0.6,
+        double_sided=False,
+    )
+    uv_mesh.visual.material = material
+    assert uv_mesh.visual.material.name == "PolyGen_Mat_RealMeshTest"
+
+    # 4. GLB export
+    export_dir = tmp_path / "glb_test"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    exporter = MeshExporter(output_dir=export_dir)
+    glb_path = exporter.export(mesh=uv_mesh, file_format="glb", filename="neural_sculpture")
+
+    assert glb_path.is_file()
+    assert glb_path.stat().st_size > 0
+
+    # 5. Reload and structural verification
+    raw_bytes = glb_path.read_bytes()
+    assert raw_bytes[:4] == b"glTF", "Must start with binary glTF magic header"
+
+    reloaded = trimesh.load(glb_path, file_type="glb", process=False)
+    if isinstance(reloaded, trimesh.Scene):
+        reloaded_mesh = trimesh.util.concatenate(list(reloaded.geometry.values()))
+    else:
+        reloaded_mesh = reloaded
+
+    assert len(reloaded_mesh.vertices) == num_verts
+    assert len(reloaded_mesh.faces) == num_faces
+    assert np.isfinite(reloaded_mesh.vertices).all()
+    np.testing.assert_allclose(reloaded_mesh.extents, base_mesh.extents, rtol=1e-3)
+
+
+def test_pipeline_orchestrator_real_mesh_neural_adapter_end_to_end(tmp_path):
+    """Verify end-to-end orchestration with a neural adapter returning complex geometry."""
+    import numpy as np
+
+    # Complex mesh with vertex colors
+    complex_mesh = trimesh.creation.icosphere(subdivisions=3, radius=1.0)
+    colors = np.full((len(complex_mesh.vertices), 4), [120, 125, 130, 255], dtype=np.uint8)
+    complex_mesh.visual.vertex_colors = colors
+
+    class RealMeshNeuralAdapterMock:
+        ADAPTER_NAME = "shap_e_inference_adapter"
+        IS_SYNTHETIC = False
+
+        def generate(self, prompt, **kwargs):
+            return complex_mesh.copy()
+
+    custom_dir = tmp_path / "orchestrator_real_assets"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+
+    orchestrator = GenerationPipelineOrchestrator(
+        job_service=generation_job_service,
+        output_dir=custom_dir,
+        neural_adapter=RealMeshNeuralAdapterMock(),
+    )
+
+    job = generation_job_service.create_job(
+        prompt="A small smooth geometric stone sculpture",
+        output_format=OutputFormat.GLB,
+    )
+    assert job.status == GenerationJobStatus.PENDING
+
+    export_path = orchestrator.run_pipeline(
+        job_id=job.job_id,
+        prompt=job.prompt,
+        output_format=job.output_format,
+        adapter_name="neural",
+    )
+
+    assert export_path.is_file()
+    assert export_path.suffix == ".glb"
+    assert export_path.stat().st_size > 0
+
+    # Job status updated
+    updated_job = generation_job_service.get_job(job.job_id)
+    assert updated_job.status == GenerationJobStatus.COMPLETED
+    assert updated_job.model_url == f"/api/v1/generations/{job.job_id}/asset"
+
+    # Verify asset delivery via endpoint
+    with patch.object(pipeline_orchestrator, "output_dir", custom_dir):
+        resp = client.get(updated_job.model_url)
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "model/gltf-binary"
+        assert len(resp.content) == export_path.stat().st_size
+
+        # Verify parsed binary
+        reloaded = trimesh.load(trimesh.util.wrap_as_stream(resp.content), file_type="glb", process=False)
+        if isinstance(reloaded, trimesh.Scene):
+            loaded_mesh = trimesh.util.concatenate(list(reloaded.geometry.values()))
+        else:
+            loaded_mesh = reloaded
+        assert len(loaded_mesh.vertices) == len(complex_mesh.vertices)
+        assert len(loaded_mesh.faces) == len(complex_mesh.faces)
+
+
+def test_pipeline_orchestrator_string_output_format_handling(tmp_path):
+    """Verify string 'glb' is accepted and string 'obj' is cleanly rejected without AttributeError."""
+    orchestrator = GenerationPipelineOrchestrator(
+        job_service=generation_job_service,
+        output_dir=tmp_path / "assets",
+    )
+
+    # Valid string 'glb'
+    job1 = generation_job_service.create_job(prompt="A test crate", output_format="glb")
+    out1 = orchestrator.run_pipeline(
+        job_id=job1.job_id,
+        prompt=job1.prompt,
+        output_format="glb",
+        adapter_name="synthetic",
+    )
+    assert out1.is_file()
+    assert out1.suffix == ".glb"
+
+    # Unsupported string 'obj' fails cleanly with PipelineExecutionError
+    job2 = generation_job_service.create_job(prompt="A test crate", output_format="obj")
+    with pytest.raises(PipelineExecutionError) as exc_info:
+        orchestrator.run_pipeline(
+            job_id=job2.job_id,
+            prompt=job2.prompt,
+            output_format="obj",
+            adapter_name="synthetic",
+        )
+    assert "not supported" in str(exc_info.value)
+
 

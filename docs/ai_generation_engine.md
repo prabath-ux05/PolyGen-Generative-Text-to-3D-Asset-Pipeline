@@ -64,3 +64,8 @@ python -m pytest -q
 
 The end-to-end tests use a synthetic mesh. Passing them verifies the
 pipeline integration, not the quality or performance of real Shap-E inference.
+
+## Real Neural Inference & Hardware Validation
+
+For empirical validation results on local GPU hardware (NVIDIA RTX 2050 4GB), memory profiling, and real mesh GLB delivery, see [Real Neural Inference & GLB Asset Pipeline Validation](real_neural_inference_and_glb_pipeline.md).
+
