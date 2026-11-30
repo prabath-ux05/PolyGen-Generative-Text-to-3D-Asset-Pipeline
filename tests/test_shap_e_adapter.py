@@ -1,5 +1,7 @@
 """Unit tests for ShapEInferenceAdapter."""
 
+import os
+from pathlib import Path
 import numpy as np
 import pytest
 import trimesh
@@ -688,3 +690,295 @@ def test_integration_with_text_to_3d_generator(tmp_path):
     assert result.output_path.exists()
     assert manager.get_status("shap-e") == ModelStatus.READY
     assert result.metadata.prompt == "A classic table"
+
+
+# ==============================================================================
+# Phase B Hardening Tests: Cache Resolution, Inference Config & Auto-Unload
+# ==============================================================================
+
+
+def test_cache_dir_resolution_default(monkeypatch):
+    """Verify default cache directory resolves to user-standard ~/.cache/shap_e."""
+    monkeypatch.delenv("SHAP_E_CACHE_DIR", raising=False)
+    resolved = ShapEInferenceAdapter.resolve_cache_dir()
+    expected = (Path.home() / ".cache" / "shap_e").resolve()
+    assert resolved == expected
+
+
+def test_cache_dir_resolution_env_override(monkeypatch, tmp_path):
+    """Verify SHAP_E_CACHE_DIR environment variable overrides default cache directory."""
+    custom_cache = tmp_path / "custom_shap_e_cache"
+    monkeypatch.setenv("SHAP_E_CACHE_DIR", str(custom_cache))
+
+    resolved = ShapEInferenceAdapter.resolve_cache_dir()
+    assert resolved == custom_cache.resolve()
+
+    adapter = ShapEInferenceAdapter(device="cpu")
+    assert adapter.cache_dir == custom_cache.resolve()
+
+
+def test_cache_dir_resolution_explicit_argument(monkeypatch, tmp_path):
+    """Verify explicit cache_dir argument takes precedence over SHAP_E_CACHE_DIR."""
+    env_cache = tmp_path / "env_cache"
+    arg_cache = tmp_path / "arg_cache"
+    monkeypatch.setenv("SHAP_E_CACHE_DIR", str(env_cache))
+
+    resolved = ShapEInferenceAdapter.resolve_cache_dir(arg_cache)
+    assert resolved == arg_cache.resolve()
+
+    adapter = ShapEInferenceAdapter(device="cpu", cache_dir=arg_cache)
+    assert adapter.cache_dir == arg_cache.resolve()
+
+
+def test_load_models_passes_cache_dir_to_supporting_loaders(tmp_path):
+    """Verify load_models passes resolved cache_dir to loader callables supporting it."""
+    custom_cache = tmp_path / "model_weights"
+    adapter = ShapEInferenceAdapter(device="cpu", cache_dir=custom_cache)
+
+    captured_kwargs = {}
+
+    def mock_load_model(name, device, **kwargs):
+        captured_kwargs[name] = kwargs
+        return f"model-{name}"
+
+    def mock_load_config(name, **kwargs):
+        captured_kwargs[f"config-{name}"] = kwargs
+        return {"name": name}
+
+    def mock_diff_from_config(cfg):
+        return f"diff-{cfg['name']}"
+
+    result = adapter.load_models(
+        load_model_fn=mock_load_model,
+        load_config_fn=mock_load_config,
+        diffusion_from_config_fn=mock_diff_from_config,
+    )
+
+    assert result["cache_dir"] == custom_cache.resolve()
+    assert captured_kwargs["transmitter"].get("cache_dir") == str(custom_cache.resolve())
+    assert captured_kwargs["text300M"].get("cache_dir") == str(custom_cache.resolve())
+    assert captured_kwargs["config-diffusion"].get("cache_dir") == str(custom_cache.resolve())
+
+
+def test_inference_config_defaults(monkeypatch):
+    """Verify default values for device, guidance_scale, karras_steps, and auto_unload."""
+    monkeypatch.delenv("POLYGEN_SHAP_E_DEVICE", raising=False)
+    monkeypatch.delenv("POLYGEN_SHAP_E_STEPS", raising=False)
+    monkeypatch.delenv("POLYGEN_SHAP_E_GUIDANCE_SCALE", raising=False)
+    monkeypatch.delenv("POLYGEN_SHAP_E_AUTO_UNLOAD", raising=False)
+
+    adapter = ShapEInferenceAdapter()
+    assert adapter.guidance_scale == 15.0
+    assert adapter.karras_steps == 64
+    assert adapter.auto_unload is False
+    assert adapter.device in ("cpu", "cuda")
+
+
+def test_inference_config_env_overrides(monkeypatch):
+    """Verify environment variables correctly override inference settings."""
+    monkeypatch.setenv("POLYGEN_SHAP_E_DEVICE", "cpu")
+    monkeypatch.setenv("POLYGEN_SHAP_E_STEPS", "32")
+    monkeypatch.setenv("POLYGEN_SHAP_E_GUIDANCE_SCALE", "12.5")
+    monkeypatch.setenv("POLYGEN_SHAP_E_AUTO_UNLOAD", "true")
+
+    adapter = ShapEInferenceAdapter()
+    assert adapter.device == "cpu"
+    assert adapter.karras_steps == 32
+    assert adapter.guidance_scale == 12.5
+    assert adapter.auto_unload is True
+
+
+def test_inference_config_explicit_overrides_env(monkeypatch):
+    """Verify constructor arguments take precedence over environment variables."""
+    monkeypatch.setenv("POLYGEN_SHAP_E_DEVICE", "cpu")
+    monkeypatch.setenv("POLYGEN_SHAP_E_STEPS", "32")
+    monkeypatch.setenv("POLYGEN_SHAP_E_GUIDANCE_SCALE", "12.5")
+    monkeypatch.setenv("POLYGEN_SHAP_E_AUTO_UNLOAD", "false")
+
+    adapter = ShapEInferenceAdapter(
+        device="cpu",
+        karras_steps=16,
+        guidance_scale=8.0,
+        auto_unload=True,
+    )
+    assert adapter.karras_steps == 16
+    assert adapter.guidance_scale == 8.0
+    assert adapter.auto_unload is True
+
+
+def test_inference_config_invalid_values(monkeypatch):
+    """Verify safe validation and errors for invalid device, steps, or scale."""
+    # Invalid device
+    with pytest.raises(ValueError, match="Invalid device"):
+        ShapEInferenceAdapter(device="tpu")
+
+    # Invalid steps (negative or non-integer)
+    with pytest.raises(ValueError, match="Invalid karras_steps"):
+        ShapEInferenceAdapter(karras_steps=0)
+
+    with pytest.raises(ValueError, match="Invalid karras_steps"):
+        ShapEInferenceAdapter(karras_steps=-10)
+
+    # Invalid guidance scale (negative)
+    with pytest.raises(ValueError, match="Invalid guidance_scale"):
+        ShapEInferenceAdapter(guidance_scale=-1.0)
+
+    # Invalid env values
+    monkeypatch.setenv("POLYGEN_SHAP_E_STEPS", "invalid_number")
+    with pytest.raises(ValueError, match="Invalid POLYGEN_SHAP_E_STEPS"):
+        ShapEInferenceAdapter(device="cpu")
+
+    monkeypatch.setenv("POLYGEN_SHAP_E_STEPS", "64")
+    monkeypatch.setenv("POLYGEN_SHAP_E_GUIDANCE_SCALE", "invalid_float")
+    with pytest.raises(ValueError, match="Invalid POLYGEN_SHAP_E_GUIDANCE_SCALE"):
+        ShapEInferenceAdapter(device="cpu")
+
+
+def test_auto_unload_default_preserves_models():
+    """Verify default auto_unload=False preserves cached models after generation."""
+    adapter = ShapEInferenceAdapter(device="cpu", auto_unload=False)
+    adapter._transmitter = "mock-transmitter"
+    adapter._model = "mock-model"
+    adapter._diffusion = "mock-diffusion"
+    assert adapter.is_loaded is True
+
+    mesh = adapter.generate(
+        prompt="A wooden chair",
+        sample_latents_fn=lambda **kw: ["latent"],
+        decode_latent_mesh_fn=lambda t, l: FakeShapEMesh(),
+    )
+    assert mesh is not None
+    # Models must remain cached in memory
+    assert adapter.is_loaded is True
+    assert adapter._transmitter == "mock-transmitter"
+
+
+def test_auto_unload_enabled_unloads_after_success():
+    """Verify auto_unload=True releases model references on successful generation."""
+    adapter = ShapEInferenceAdapter(device="cpu", auto_unload=True)
+    adapter._transmitter = "mock-transmitter"
+    adapter._model = "mock-model"
+    adapter._diffusion = "mock-diffusion"
+    assert adapter.is_loaded is True
+
+    mesh = adapter.generate(
+        prompt="A smooth pebble",
+        sample_latents_fn=lambda **kw: ["latent"],
+        decode_latent_mesh_fn=lambda t, l: FakeShapEMesh(),
+    )
+    assert mesh is not None
+    # Models must be unloaded
+    assert adapter.is_loaded is False
+    assert adapter._transmitter is None
+    assert adapter._model is None
+    assert adapter._diffusion is None
+
+
+def test_auto_unload_enabled_unloads_after_failure():
+    """Verify auto_unload=True releases model references even when generation fails."""
+    adapter = ShapEInferenceAdapter(device="cpu", auto_unload=True)
+    adapter._transmitter = "mock-transmitter"
+    adapter._model = "mock-model"
+    adapter._diffusion = "mock-diffusion"
+    assert adapter.is_loaded is True
+
+    def failing_sample(**kw):
+        raise RuntimeError("Sampling failure simulation")
+
+    with pytest.raises(RuntimeError, match="Sampling failure simulation"):
+        adapter.generate(
+            prompt="A crystal orb",
+            sample_latents_fn=failing_sample,
+        )
+
+    # Models must be unloaded despite failure
+    assert adapter.is_loaded is False
+    assert adapter._transmitter is None
+    assert adapter._model is None
+    assert adapter._diffusion is None
+
+
+def test_auto_unload_subsequent_generation_reloads_cleanly():
+    """Verify adapter can perform multiple generations when auto_unload=True by reloading cleanly."""
+    adapter = ShapEInferenceAdapter(device="cpu", auto_unload=True)
+    load_count = 0
+
+    def mock_load_model(name, device, **kw):
+        nonlocal load_count
+        load_count += 1
+        return f"m-{name}"
+
+    # First generation
+    mesh1 = adapter.generate(
+        prompt="First asset",
+        load_model_fn=mock_load_model,
+        load_config_fn=lambda name, **kw: {"name": name},
+        diffusion_from_config_fn=lambda cfg: "diff",
+        sample_latents_fn=lambda **kw: ["latent"],
+        decode_latent_mesh_fn=lambda t, l: FakeShapEMesh(),
+    )
+    assert mesh1 is not None
+    assert adapter.is_loaded is False
+    assert load_count == 2  # transmitter + text300M
+
+    # Second generation reloads cleanly without state corruption
+    mesh2 = adapter.generate(
+        prompt="Second asset",
+        load_model_fn=mock_load_model,
+        load_config_fn=lambda name, **kw: {"name": name},
+        diffusion_from_config_fn=lambda cfg: "diff",
+        sample_latents_fn=lambda **kw: ["latent"],
+        decode_latent_mesh_fn=lambda t, l: FakeShapEMesh(),
+    )
+    assert mesh2 is not None
+    assert adapter.is_loaded is False
+    assert load_count == 4  # reloaded cleanly for second job
+
+
+def test_default_cache_dir_scoped_and_restored_on_success(tmp_path):
+    """Verify shap_e default_cache_dir is temporarily scoped during loading and restored on success."""
+    import types
+    orig_fn = lambda: "/orig/path"
+    fake_mod = types.SimpleNamespace(default_cache_dir=orig_fn)
+
+    captured_cache_during_call = None
+
+    def mock_load_model(name, device, **kw):
+        nonlocal captured_cache_during_call
+        captured_cache_during_call = fake_mod.default_cache_dir()
+        return f"model-{name}"
+
+    adapter = ShapEInferenceAdapter(device="cpu", cache_dir=tmp_path / "custom")
+    adapter.load_models(
+        load_model_fn=mock_load_model,
+        load_config_fn=lambda name, **kw: {"name": name},
+        diffusion_from_config_fn=lambda cfg: "diff",
+        download_module=fake_mod,
+    )
+
+    # During call, default_cache_dir must reflect resolved cache_dir
+    assert captured_cache_during_call == str((tmp_path / "custom").resolve())
+    # After call, default_cache_dir must be restored to orig_fn
+    assert fake_mod.default_cache_dir is orig_fn
+
+
+def test_default_cache_dir_restored_on_failure(tmp_path):
+    """Verify shap_e default_cache_dir is restored even if model loading raises an exception."""
+    import types
+    orig_fn = lambda: "/orig/path"
+    fake_mod = types.SimpleNamespace(default_cache_dir=orig_fn)
+
+    def failing_load_model(name, device, **kw):
+        raise RuntimeError("Load failure simulation")
+
+    adapter = ShapEInferenceAdapter(device="cpu", cache_dir=tmp_path / "custom")
+    with pytest.raises(RuntimeError, match="Failed to load Shap-E model components"):
+        adapter.load_models(
+            load_model_fn=failing_load_model,
+            load_config_fn=lambda name, **kw: {"name": name},
+            diffusion_from_config_fn=lambda cfg: "diff",
+            download_module=fake_mod,
+        )
+
+    # After exception, default_cache_dir must be restored to orig_fn
+    assert fake_mod.default_cache_dir is orig_fn

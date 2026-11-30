@@ -6,6 +6,9 @@ Follows the generation_fn(prompt, components) contract and uses lazy
 imports so the rest of the project and test suite run without shap-e installed.
 """
 
+import inspect
+import os
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import numpy as np
 import trimesh
@@ -24,30 +27,58 @@ class ShapEInferenceAdapter:
     ADAPTER_NAME: str = "shap_e_inference_adapter"
     IS_SYNTHETIC: bool = False
 
+    DEFAULT_GUIDANCE_SCALE: float = 15.0
+    DEFAULT_KARRAS_STEPS: int = 64
+    DEFAULT_AUTO_UNLOAD: bool = False
+
     def __init__(
         self,
         device: Optional[str] = None,
-        guidance_scale: float = 15.0,
-        karras_steps: int = 64,
+        guidance_scale: Optional[float] = None,
+        karras_steps: Optional[int] = None,
         mesh_validator: Optional[MeshValidator] = None,
+        cache_dir: Optional[Union[str, Path]] = None,
+        auto_unload: Optional[bool] = None,
     ):
         """Initialize the Shap-E inference adapter.
 
         Args:
-            device: Compute device ('cpu', 'cuda', or None for auto-detect).
-            guidance_scale: Classifier-free guidance scale for diffusion (default 15.0).
-            karras_steps: Number of diffusion sampling steps (default 64).
+            device: Compute device ('cpu', 'cuda', 'cuda:X', or None for auto-detect / env override).
+            guidance_scale: Classifier-free guidance scale (default 15.0 or env override).
+            karras_steps: Number of diffusion sampling steps (default 64 or env override).
             mesh_validator: Optional custom MeshValidator instance.
+            cache_dir: Optional cache directory for model checkpoints (defaults to SHAP_E_CACHE_DIR or ~/.cache/shap_e).
+            auto_unload: If True, release model references and CUDA cache after generation (default False).
         """
         self.device = self._resolve_device(device)
-        self.guidance_scale = float(guidance_scale)
-        self.karras_steps = int(karras_steps)
+        self.guidance_scale = self._resolve_guidance_scale(guidance_scale)
+        self.karras_steps = self._resolve_karras_steps(karras_steps)
         self.mesh_validator = mesh_validator or MeshValidator()
+        self.cache_dir = self.resolve_cache_dir(cache_dir)
+        self.auto_unload = self._resolve_auto_unload(auto_unload)
 
         # Model component cache
         self._transmitter: Optional[Any] = None
         self._model: Optional[Any] = None
         self._diffusion: Optional[Any] = None
+
+    @classmethod
+    def resolve_cache_dir(cls, cache_dir: Optional[Union[str, Path]] = None) -> Path:
+        """Resolve the directory used to cache Shap-E model checkpoints.
+
+        Precedence:
+            1. Explicit cache_dir parameter (if non-empty).
+            2. SHAP_E_CACHE_DIR environment variable (if set and non-empty).
+            3. Platform-standard user cache default: ~/.cache/shap_e.
+        """
+        if cache_dir is not None and str(cache_dir).strip():
+            return Path(cache_dir).expanduser().resolve()
+
+        env_cache = os.getenv("SHAP_E_CACHE_DIR")
+        if env_cache is not None and env_cache.strip():
+            return Path(env_cache.strip()).expanduser().resolve()
+
+        return (Path.home() / ".cache" / "shap_e").resolve()
 
     @staticmethod
     def detect_device() -> str:
@@ -62,17 +93,109 @@ class ShapEInferenceAdapter:
         return "cpu"
 
     @classmethod
-    def _resolve_device(cls, device: Optional[str]) -> str:
-        """Validate and resolve device string."""
-        if device is None or device == "auto":
-            return cls.detect_device()
+    def _resolve_device(cls, device: Optional[str] = None) -> str:
+        """Validate and resolve device string from argument or environment."""
+        target_device = device
+        if target_device is None or target_device == "auto":
+            env_device = os.getenv("POLYGEN_SHAP_E_DEVICE")
+            if env_device and env_device.strip() and env_device.strip().lower() != "auto":
+                target_device = env_device.strip()
+            else:
+                return cls.detect_device()
 
-        device_clean = str(device).strip().lower()
+        device_clean = str(target_device).strip().lower()
         if device_clean != "cpu" and not device_clean.startswith("cuda"):
             raise ValueError(
-                f"Invalid device '{device}'. Must be 'cpu', 'cuda', or None."
+                f"Invalid device '{target_device}'. Must be 'cpu', 'cuda', or start with 'cuda:'."
             )
         return device_clean
+
+    @classmethod
+    def _resolve_karras_steps(cls, karras_steps: Optional[int] = None) -> int:
+        """Resolve and validate karras diffusion steps from argument or environment."""
+        steps = karras_steps
+        if steps is None:
+            env_steps = os.getenv("POLYGEN_SHAP_E_STEPS")
+            if env_steps and env_steps.strip():
+                try:
+                    steps = int(env_steps.strip())
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Invalid POLYGEN_SHAP_E_STEPS '{env_steps}'. Must be a positive integer."
+                    ) from exc
+            else:
+                steps = cls.DEFAULT_KARRAS_STEPS
+
+        try:
+            steps_int = int(steps)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(
+                f"Invalid karras_steps '{steps}'. Must be a positive integer."
+            ) from exc
+
+        if steps_int <= 0:
+            raise ValueError(
+                f"Invalid karras_steps '{steps}'. Must be greater than 0."
+            )
+        return steps_int
+
+    @classmethod
+    def _resolve_guidance_scale(cls, guidance_scale: Optional[float] = None) -> float:
+        """Resolve and validate classifier-free guidance scale from argument or environment."""
+        scale = guidance_scale
+        if scale is None:
+            env_scale = os.getenv("POLYGEN_SHAP_E_GUIDANCE_SCALE")
+            if env_scale and env_scale.strip():
+                try:
+                    scale = float(env_scale.strip())
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Invalid POLYGEN_SHAP_E_GUIDANCE_SCALE '{env_scale}'. Must be a non-negative float."
+                    ) from exc
+            else:
+                scale = cls.DEFAULT_GUIDANCE_SCALE
+
+        try:
+            scale_float = float(scale)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(
+                f"Invalid guidance_scale '{scale}'. Must be a non-negative float."
+            ) from exc
+
+        if scale_float < 0.0:
+            raise ValueError(
+                f"Invalid guidance_scale '{scale}'. Must be non-negative (>= 0.0)."
+            )
+        return scale_float
+
+    @classmethod
+    def _resolve_auto_unload(cls, auto_unload: Optional[bool] = None) -> bool:
+        """Resolve auto_unload setting from argument or environment."""
+        if auto_unload is not None:
+            return bool(auto_unload)
+        env_val = os.getenv("POLYGEN_SHAP_E_AUTO_UNLOAD")
+        if env_val is not None:
+            return env_val.strip().lower() in ("1", "true", "yes", "on")
+        return cls.DEFAULT_AUTO_UNLOAD
+
+    @staticmethod
+    def _call_loader_fn(fn: Callable, *args: Any, **kwargs: Any) -> Any:
+        """Call a loader function, passing keyword arguments only if accepted or if fn accepts **kwargs."""
+        try:
+            sig = inspect.signature(fn)
+            params = sig.parameters
+            has_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            if has_var_kw:
+                return fn(*args, **kwargs)
+            filtered = {k: v for k, v in kwargs.items() if k in params}
+            return fn(*args, **filtered)
+        except (ValueError, TypeError):
+            try:
+                return fn(*args, **kwargs)
+            except TypeError:
+                return fn(*args)
 
     @property
     def is_loaded(self) -> bool:
@@ -88,6 +211,8 @@ class ShapEInferenceAdapter:
         load_model_fn: Optional[Callable] = None,
         load_config_fn: Optional[Callable] = None,
         diffusion_from_config_fn: Optional[Callable] = None,
+        cache_dir: Optional[Union[str, Path]] = None,
+        download_module: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Load and cache the Shap-E model components.
 
@@ -101,21 +226,31 @@ class ShapEInferenceAdapter:
             ImportError: If shap-e is not installed.
             RuntimeError: If model loading fails.
         """
+        active_cache_dir = (
+            self.resolve_cache_dir(cache_dir)
+            if cache_dir is not None
+            else self.cache_dir
+        )
+        cache_dir_str = str(active_cache_dir)
+
         if self.is_loaded:
             return {
                 "transmitter": self._transmitter,
                 "model": self._model,
                 "diffusion": self._diffusion,
                 "device": self.device,
+                "cache_dir": active_cache_dir,
             }
 
         # Resolve loader functions (lazy import if not injected)
+        real_download_mod = None
         if (
             load_model_fn is None
             or load_config_fn is None
             or diffusion_from_config_fn is None
         ):
             try:
+                import shap_e.models.download as real_download_mod
                 from shap_e.models.download import (
                     load_model as real_load_model,
                     load_config as real_load_config,
@@ -135,10 +270,37 @@ class ShapEInferenceAdapter:
                     "before loading model weights."
                 ) from exc
 
+        download_mod = download_module or real_download_mod
+        if download_mod is None:
+            import sys
+            download_mod = sys.modules.get("shap_e.models.download")
+
+        orig_default_cache_dir = None
+        if download_mod is not None and hasattr(download_mod, "default_cache_dir"):
+            orig_default_cache_dir = getattr(download_mod, "default_cache_dir", None)
+            try:
+                download_mod.default_cache_dir = lambda: cache_dir_str
+            except Exception:
+                orig_default_cache_dir = None
+
         try:
-            transmitter = load_model_fn("transmitter", device=self.device)
-            model = load_model_fn("text300M", device=self.device)
-            diff_config = load_config_fn("diffusion")
+            transmitter = self._call_loader_fn(
+                load_model_fn,
+                "transmitter",
+                device=self.device,
+                cache_dir=cache_dir_str,
+            )
+            model = self._call_loader_fn(
+                load_model_fn,
+                "text300M",
+                device=self.device,
+                cache_dir=cache_dir_str,
+            )
+            diff_config = self._call_loader_fn(
+                load_config_fn,
+                "diffusion",
+                cache_dir=cache_dir_str,
+            )
             diffusion = diffusion_from_config_fn(diff_config)
 
             self._transmitter = transmitter
@@ -150,12 +312,19 @@ class ShapEInferenceAdapter:
                 "model": self._model,
                 "diffusion": self._diffusion,
                 "device": self.device,
+                "cache_dir": active_cache_dir,
             }
         except Exception as exc:
             self.unload()
             raise RuntimeError(
                 f"Failed to load Shap-E model components: {exc}"
             ) from exc
+        finally:
+            if orig_default_cache_dir is not None and download_mod is not None:
+                try:
+                    download_mod.default_cache_dir = orig_default_cache_dir
+                except Exception:
+                    pass
 
     def unload(self) -> None:
         """Release loaded model components and clear GPU cache if applicable."""
@@ -598,63 +767,70 @@ class ShapEInferenceAdapter:
             raise ValueError("Prompt must be a non-empty string.")
 
         cleaned_prompt = prompt.strip()
+        should_auto_unload = bool(kwargs.get("auto_unload", self.auto_unload))
 
-        # Extract pre-loaded components if supplied
-        c_transmitter, c_model, c_diffusion = self._resolve_components(components)
+        try:
+            # Extract pre-loaded components if supplied
+            c_transmitter, c_model, c_diffusion = self._resolve_components(components)
 
-        # Ensure required models are available
-        active_transmitter = (
-            c_transmitter or kwargs.get("transmitter") or self._transmitter
-        )
-        active_model = c_model or kwargs.get("model") or self._model
-        active_diffusion = (
-            c_diffusion or kwargs.get("diffusion") or self._diffusion
-        )
-
-        if (
-            active_transmitter is None
-            or active_model is None
-            or active_diffusion is None
-        ):
-            loaded = self.load_models(
-                load_model_fn=kwargs.get("load_model_fn"),
-                load_config_fn=kwargs.get("load_config_fn"),
-                diffusion_from_config_fn=kwargs.get("diffusion_from_config_fn"),
+            # Ensure required models are available
+            active_transmitter = (
+                c_transmitter or kwargs.get("transmitter") or self._transmitter
             )
-            active_transmitter = active_transmitter or loaded["transmitter"]
-            active_model = active_model or loaded["model"]
-            active_diffusion = active_diffusion or loaded["diffusion"]
+            active_model = c_model or kwargs.get("model") or self._model
+            active_diffusion = (
+                c_diffusion or kwargs.get("diffusion") or self._diffusion
+            )
 
-        # Sample latents
-        sample_latents_fn = kwargs.get("sample_latents_fn")
-        guidance_scale = kwargs.get("guidance_scale", self.guidance_scale)
-        karras_steps = kwargs.get("karras_steps", self.karras_steps)
+            if (
+                active_transmitter is None
+                or active_model is None
+                or active_diffusion is None
+            ):
+                loaded = self.load_models(
+                    load_model_fn=kwargs.get("load_model_fn"),
+                    load_config_fn=kwargs.get("load_config_fn"),
+                    diffusion_from_config_fn=kwargs.get("diffusion_from_config_fn"),
+                    cache_dir=kwargs.get("cache_dir", self.cache_dir),
+                    download_module=kwargs.get("download_module"),
+                )
+                active_transmitter = active_transmitter or loaded["transmitter"]
+                active_model = active_model or loaded["model"]
+                active_diffusion = active_diffusion or loaded["diffusion"]
 
-        latents = self.sample_latents(
-            prompt=cleaned_prompt,
-            model=active_model,
-            diffusion=active_diffusion,
-            batch_size=1,
-            guidance_scale=guidance_scale,
-            karras_steps=karras_steps,
-            sample_latents_fn=sample_latents_fn,
-        )
+            # Sample latents
+            sample_latents_fn = kwargs.get("sample_latents_fn")
+            guidance_scale = kwargs.get("guidance_scale", self.guidance_scale)
+            karras_steps = kwargs.get("karras_steps", self.karras_steps)
 
-        # Decode mesh
-        decode_latent_mesh_fn = kwargs.get("decode_latent_mesh_fn")
-        raw_mesh = self.decode_mesh(
-            latent=latents,
-            transmitter=active_transmitter,
-            decode_latent_mesh_fn=decode_latent_mesh_fn,
-        )
+            latents = self.sample_latents(
+                prompt=cleaned_prompt,
+                model=active_model,
+                diffusion=active_diffusion,
+                batch_size=1,
+                guidance_scale=guidance_scale,
+                karras_steps=karras_steps,
+                sample_latents_fn=sample_latents_fn,
+            )
 
-        # Convert to trimesh
-        mesh = self.to_trimesh(raw_mesh)
+            # Decode mesh
+            decode_latent_mesh_fn = kwargs.get("decode_latent_mesh_fn")
+            raw_mesh = self.decode_mesh(
+                latent=latents,
+                transmitter=active_transmitter,
+                decode_latent_mesh_fn=decode_latent_mesh_fn,
+            )
 
-        # Validate geometry
-        self.validate_mesh(mesh)
+            # Convert to trimesh
+            mesh = self.to_trimesh(raw_mesh)
 
-        return mesh
+            # Validate geometry
+            self.validate_mesh(mesh)
+
+            return mesh
+        finally:
+            if should_auto_unload:
+                self.unload()
 
     def __call__(
         self,

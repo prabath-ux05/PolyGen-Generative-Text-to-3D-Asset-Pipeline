@@ -824,3 +824,64 @@ def test_pipeline_orchestrator_string_output_format_handling(tmp_path):
     assert "not supported" in str(exc_info.value)
 
 
+def test_pipeline_orchestrator_initializes_adapter_with_environment_config(monkeypatch, tmp_path):
+    """Verify orchestrator's neural_adapter automatically picks up environment configurations."""
+    custom_cache = tmp_path / "custom_shap_e_cache"
+    monkeypatch.setenv("POLYGEN_SHAP_E_DEVICE", "cpu")
+    monkeypatch.setenv("POLYGEN_SHAP_E_STEPS", "32")
+    monkeypatch.setenv("POLYGEN_SHAP_E_GUIDANCE_SCALE", "10.5")
+    monkeypatch.setenv("POLYGEN_SHAP_E_AUTO_UNLOAD", "true")
+    monkeypatch.setenv("SHAP_E_CACHE_DIR", str(custom_cache))
+
+    orchestrator = GenerationPipelineOrchestrator(
+        job_service=generation_job_service,
+        output_dir=tmp_path / "assets",
+    )
+
+    adapter = orchestrator.neural_adapter
+    assert adapter.device == "cpu"
+    assert adapter.karras_steps == 32
+    assert adapter.guidance_scale == 10.5
+    assert adapter.auto_unload is True
+    assert adapter.cache_dir == custom_cache.resolve()
+
+
+def test_pipeline_orchestrator_auto_unload_lifecycle(monkeypatch, tmp_path):
+    """Verify neural adapter with auto_unload unloads models upon pipeline run completion."""
+    from ai_generation.models.shap_e_adapter import ShapEInferenceAdapter
+
+    adapter = ShapEInferenceAdapter(device="cpu", auto_unload=True)
+    adapter._transmitter = "mock-transmitter"
+    adapter._model = "mock-model"
+    adapter._diffusion = "mock-diffusion"
+    assert adapter.is_loaded is True
+
+    # Mock the adapter's generate to simulate real mesh output while keeping auto-unload wrapper
+    orig_generate = adapter.generate
+    def mock_gen(prompt, **kwargs):
+        return trimesh.creation.box()
+
+    # We test with the actual ShapEInferenceAdapter instance, intercepting sample and decode
+    orchestrator = GenerationPipelineOrchestrator(
+        job_service=generation_job_service,
+        output_dir=tmp_path / "assets",
+        neural_adapter=adapter,
+    )
+
+    # Monkeypatch sample_latents and decode_mesh so no live neural weights needed
+    adapter.sample_latents = lambda **kw: ["mock-latent"]
+    adapter.decode_mesh = lambda **kw: trimesh.creation.box()
+
+    job = generation_job_service.create_job(prompt="A test chair", output_format=OutputFormat.GLB)
+    out_file = orchestrator.run_pipeline(
+        job_id=job.job_id,
+        prompt=job.prompt,
+        output_format=job.output_format,
+        adapter_name="neural",
+    )
+
+    assert out_file.is_file()
+    # Key assertion: auto_unload was honored; adapter is now unloaded
+    assert adapter.is_loaded is False
+    assert adapter._transmitter is None
+

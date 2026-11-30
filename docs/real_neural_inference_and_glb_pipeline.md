@@ -94,3 +94,42 @@ The real mesh generated in Phase 5 was passed through PolyGen's post-processing 
   Automated CI and regression test suites utilize lightweight, mockable geometries (or synthetic procedural primitives) to ensure rapid execution without requiring local GPU weights or downloads. Real inference validation was confirmed empirically and is documented herein.
 - **Asset Cleanliness**:
   All generated test OBJ/PLY/GLB artifacts, model weights, and cache directories remain strictly external to git version control.
+
+---
+
+## 6. Neural Adapter Configuration & Execution Boundary Hardening (Phase B)
+
+### Environment Boundary & Supported Execution Setup
+- **Server / Test Environment**: Python 3.13.1 hosts the FastAPI web server, synthetic adapter, and the 350+ automated unit/integration test suite.
+- **Neural CUDA Environment**: Python 3.10.11 Virtual Environment (`%USERPROFILE%\.virtualenvs\polygen-shape-py310`) hosts PyTorch CUDA 12.1, OpenAI `shap-e`, and `clip`.
+- **Supported Operational Deployment**: When deploying PolyGen with neural generation enabled (`POLYGEN_PIPELINE_ADAPTER=neural`), the server application runs within the Python environment where `shap-e` and PyTorch CUDA are installed (e.g. the Python 3.10.11 venv). Cross-environment IPC and subprocess bridges are deliberately avoided to prevent IPC serialization overhead, protocol brittleness, and duplicate process memory overhead on 4 GB VRAM machines.
+
+### Configuration Environment Variables
+
+| Variable | Default | Purpose / Allowed Values |
+| :--- | :--- | :--- |
+| `POLYGEN_PIPELINE_ADAPTER` | `none` | Active pipeline adapter: `none` (HTTP 503), `synthetic`, `neural`. |
+| `SHAP_E_CACHE_DIR` | `~/.cache/shap_e` | Directory holding downloaded/validated checkpoints (`transmitter.pt`, `text_cond.pt`, `ViT-L-14.pt`, YAML configs). |
+| `POLYGEN_SHAP_E_DEVICE` | Auto-detected (`cuda` if available, else `cpu`) | Compute device: `cpu`, `cuda`, or `cuda:X`. |
+| `POLYGEN_SHAP_E_STEPS` | `64` | Karras diffusion sampling steps (positive integer; ~21.55 min on RTX 2050 4GB). E.g. `16` or `32` for faster testing. |
+| `POLYGEN_SHAP_E_GUIDANCE_SCALE` | `15.0` | Classifier-free guidance scale (float >= 0.0). |
+| `POLYGEN_SHAP_E_AUTO_UNLOAD` | `false` | When `true`, automatically unloads model weights and clears GPU VRAM cache after each generation. |
+
+### Hardware Performance & Latency Considerations
+- **RTX 2050 (4 GB VRAM) Empirical Latency**: As verified empirically in Section 3, executing 64 Karras steps on the mobile RTX 2050 requires approximately **21.55 minutes** (1,292.82 seconds total end-to-end latency: 18.41s model loading, 1,229.28s latent sampling over 256 internal forward evaluations, 43.68s mesh decoding). This duration is governed by PCIe memory paging under Windows WDDM when physical VRAM (4,096 MiB) is fully saturated.
+- **Asynchronous Polling**: Due to multi-minute generation latencies on mobile GPUs, neural jobs are executed asynchronously via `GenerationJobService` and polled via the generation status API.
+- **Accelerated Testing**: For local development or rapid testing, set `POLYGEN_SHAP_E_STEPS=16` or `32` to proportionally reduce diffusion duration.
+
+### Configuration Examples (PowerShell)
+
+```powershell
+# Run with neural mode on GPU with custom steps and auto-unload enabled:
+$env:POLYGEN_PIPELINE_ADAPTER = "neural"
+$env:POLYGEN_SHAP_E_DEVICE = "cuda"
+$env:POLYGEN_SHAP_E_STEPS = "32"
+$env:POLYGEN_SHAP_E_GUIDANCE_SCALE = "12.0"
+$env:POLYGEN_SHAP_E_AUTO_UNLOAD = "true"
+$env:SHAP_E_CACHE_DIR = "$HOME\.cache\shap_e"
+
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
