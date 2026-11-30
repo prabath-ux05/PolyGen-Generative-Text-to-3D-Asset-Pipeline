@@ -1,8 +1,8 @@
-
 """Tests for mesh inspection and quality reporting."""
 
 import json
 
+import numpy as np
 import pytest
 import trimesh
 
@@ -43,7 +43,10 @@ def test_inspect_mesh_with_holes():
     assert report["is_watertight"] is False
     assert report["volume"] is None
     assert report["quality_status"] == "warning"
-    assert any("watertight" in warning for warning in report["warnings"])
+    assert any(
+        "watertight" in warning
+        for warning in report["warnings"]
+    )
 
 
 def test_inspect_empty_mesh():
@@ -76,6 +79,10 @@ def test_report_contains_expected_fields():
         "is_watertight",
         "is_winding_consistent",
         "degenerate_face_count",
+        "euler_number",
+        "connected_component_count",
+        "unique_vertex_count",
+        "duplicate_vertex_count",
         "quality_status",
         "warnings",
     }
@@ -99,3 +106,53 @@ def test_save_inspection_report_as_json(tmp_path):
 
     assert loaded_report["vertex_count"] == 8
     assert loaded_report["quality_status"] == "good"
+
+
+def test_inspect_topology_metrics():
+    """A cube should have expected topology metrics."""
+    mesh = trimesh.creation.box()
+
+    report = inspect_mesh(mesh)
+
+    assert report["euler_number"] == 2
+    assert report["connected_component_count"] == 1
+    assert report["unique_vertex_count"] == 8
+    assert report["duplicate_vertex_count"] == 0
+
+
+def test_inspect_disconnected_components():
+    """Separate cubes should be detected as disconnected components."""
+    cube1 = trimesh.creation.box()
+    cube2 = trimesh.creation.box()
+    cube2.apply_translation([3, 0, 0])
+
+    combined = trimesh.util.concatenate([cube1, cube2])
+
+    report = inspect_mesh(combined)
+
+    assert report["connected_component_count"] == 2
+    assert report["quality_status"] == "warning"
+    assert any(
+        "disconnected components" in warning
+        for warning in report["warnings"]
+    )
+
+
+def test_inspect_duplicate_vertices():
+    """Duplicate vertex coordinates should be detected."""
+    mesh = trimesh.creation.box()
+
+    # Append a duplicate vertex without changing the faces.
+    mesh.vertices = np.vstack(
+        [mesh.vertices, mesh.vertices[0]]
+    )
+
+    report = inspect_mesh(mesh)
+
+    assert report["vertex_count"] == 9
+    assert report["unique_vertex_count"] == 8
+    assert report["duplicate_vertex_count"] == 1
+    assert any(
+        "duplicate vertex" in warning
+        for warning in report["warnings"]
+    )
