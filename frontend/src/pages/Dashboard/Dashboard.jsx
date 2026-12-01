@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight, Zap, Info, Download } from 'lucide-react'
 import StatsCard from '../../components/StatsCard/StatsCard.jsx'
@@ -7,282 +7,42 @@ import RecentAssets from '../../components/RecentAssets/RecentAssets.jsx'
 import ModelViewer from '../../components/ModelViewer/ModelViewer.jsx'
 import GenerationStatusPanel from '../../components/GenerationStatus/GenerationStatusPanel.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-import {
-  submitGeneration,
-  simulateMockGeneration,
-  getGenerationStatus,
-  getAssetUrl,
-  getApiBaseUrl,
-  BadRequestError,
-  ServiceUnavailableError,
-  ValidationError,
-  NetworkError,
-} from '../../services/generationService.js'
+import { useGenerationMonitor } from '../../hooks/useGenerationMonitor.js'
+import { resolveModelUrl } from '../../services/generationService.js'
 import { mockStats } from '../../data/mockData.js'
 import './Dashboard.css'
 
 function Dashboard() {
   const navigate = useNavigate()
   const { showToast } = useToast()
-  const [isGenerating, setIsGenerating] = useState(false)
   const [activeModelUrl, setActiveModelUrl] = useState('/models/sample-crystal.obj')
-  const [currentJob, setCurrentJob] = useState(null)
-  const abortControllerRef = useRef(null)
-  const pollingTimerRef = useRef(null)
 
-  function stopPolling() {
-    if (pollingTimerRef.current) {
-      clearInterval(pollingTimerRef.current)
-      pollingTimerRef.current = null
-    }
-  }
-
-  useEffect(() => {
-    return () => {
-      stopPolling()
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort()
-      }
+  const handleJobCompleted = useCallback((completedJob) => {
+    const url =
+      completedJob.resolved_model_url ||
+      resolveModelUrl(completedJob.model_url, completedJob.job_id)
+    if (url) {
+      setActiveModelUrl(url)
     }
   }, [])
 
-  function startStatusPolling(jobId, signal) {
-    stopPolling()
-    let attempts = 0
-    const maxAttempts = 30 // Poll for up to 75s (30 * 2.5s)
-
-    pollingTimerRef.current = setInterval(async () => {
-      attempts += 1
-      if (attempts > maxAttempts || signal?.aborted) {
-        stopPolling()
-        setIsGenerating(false)
-        return
-      }
-
-      try {
-        const result = await getGenerationStatus(jobId, { signal })
-        if (!result?.available || !result.data) {
-          return
-        }
-
-        const jobData = result.data
-        setCurrentJob((prev) => ({
-          ...prev,
-          status: jobData.status,
-          updated_at: jobData.updated_at || new Date().toISOString(),
-          error_message: jobData.error_message || null,
-        }))
-
-        if (jobData.status === 'completed') {
-          stopPolling()
-          setIsGenerating(false)
-          const assetUrl = jobData.model_url
-            ? (jobData.model_url.startsWith('http')
-                ? jobData.model_url
-                : `${getApiBaseUrl()}${jobData.model_url}`)
-            : getAssetUrl(jobId)
-          setActiveModelUrl(assetUrl)
-          showToast({
-            title: '3D Model Generation Complete!',
-            message: 'Model loaded into interactive 3D viewer.',
-            type: 'success',
-          })
-        } else if (jobData.status === 'failed') {
-          stopPolling()
-          setIsGenerating(false)
-          showToast({
-            title: 'Generation Failed',
-            message: jobData.error_message || 'Pipeline execution failed.',
-            type: 'error',
-          })
-        }
-      } catch (err) {
-        if (err.name === 'AbortError') {
-          stopPolling()
-        }
-      }
-    }, 2500)
-  }
+  const {
+    currentJob,
+    isGenerating,
+    isPolling,
+    pollingNotice,
+    pollingError,
+    submitGenerationRequest,
+    retryPolling,
+    runSimulatedDemo,
+    dismissJob,
+  } = useGenerationMonitor({
+    onCompleted: handleJobCompleted,
+    onToast: showToast,
+  })
 
   async function handleGenerate(promptText, outputFormat = 'glb') {
-    if (isGenerating) return
-    setIsGenerating(true)
-    stopPolling()
-
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort()
-    }
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-
-    const initialJob = {
-      job_id: null,
-      prompt: promptText,
-      output_format: outputFormat,
-      status: 'submitted',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      error_message: null,
-      is_mock: false,
-    }
-    setCurrentJob(initialJob)
-
-    showToast({
-      title: 'Submitting to Backend',
-      message: `POST /api/v1/generations (${outputFormat.toUpperCase()})`,
-      type: 'info',
-    })
-
-    try {
-      const response = await submitGeneration({
-        prompt: promptText,
-        outputFormat,
-        signal: controller.signal,
-      })
-
-      const jobResponse = {
-        job_id: response.job_id || 'live-job-' + Date.now(),
-        prompt: response.prompt || promptText,
-        output_format: response.output_format || outputFormat,
-        status: response.status || 'pending',
-        created_at: response.created_at || new Date().toISOString(),
-        updated_at: response.updated_at || new Date().toISOString(),
-        error_message: response.error_message || null,
-        is_mock: false,
-      }
-      setCurrentJob(jobResponse)
-      showToast({
-        title: 'Backend Request Accepted (202)',
-        message: `Task ID: ${jobResponse.job_id}`,
-        type: 'success',
-      })
-
-      // Backend does not return 3D model immediately - poll status if pending or processing
-      if (response.job_id && (jobResponse.status === 'pending' || jobResponse.status === 'processing')) {
-        startStatusPolling(response.job_id, controller.signal)
-      } else {
-        setIsGenerating(false)
-      }
-    } catch (err) {
-      setIsGenerating(false)
-      stopPolling()
-      if (err.name === 'AbortError') return
-
-      if (err instanceof ServiceUnavailableError || err.status === 503) {
-        // Backend HTTP 503 Engine Not Integrated
-        setCurrentJob({
-          job_id: 'FastAPI (HTTP 503)',
-          prompt: promptText,
-          output_format: outputFormat,
-          status: 'unavailable',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message,
-          is_mock: false,
-        })
-        showToast({
-          title: 'Backend Service Notice (503)',
-          message: 'Text-to-3D generation engine is not yet integrated.',
-          type: 'warning',
-          duration: 6000,
-        })
-      } else if (err instanceof BadRequestError) {
-        setCurrentJob({
-          job_id: 'Bad Request (HTTP 400)',
-          prompt: promptText,
-          output_format: outputFormat,
-          status: 'failed',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message,
-          is_mock: false,
-        })
-        showToast({
-          title: 'Bad Request (400)',
-          message: err.message,
-          type: 'error',
-        })
-      } else if (err instanceof ValidationError) {
-        setCurrentJob({
-          job_id: 'Validation Error (HTTP 422)',
-          prompt: promptText,
-          output_format: outputFormat,
-          status: 'failed',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message,
-          is_mock: false,
-        })
-        showToast({
-          title: 'Request Validation Failed',
-          message: err.message,
-          type: 'error',
-        })
-      } else if (err instanceof NetworkError) {
-        setCurrentJob({
-          job_id: 'Connection Failed',
-          prompt: promptText,
-          output_format: outputFormat,
-          status: 'failed',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message,
-          is_mock: false,
-        })
-        showToast({
-          title: 'Backend Offline',
-          message: 'Unable to reach FastAPI backend at http://127.0.0.1:8000.',
-          type: 'error',
-          duration: 6000,
-        })
-      } else {
-        setCurrentJob({
-          job_id: 'API Error',
-          prompt: promptText,
-          output_format: outputFormat,
-          status: 'failed',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message || 'An unexpected error occurred.',
-          is_mock: false,
-        })
-        showToast({
-          title: 'Generation Error',
-          message: err.message || 'Error communicating with backend.',
-          type: 'error',
-        })
-      }
-    }
-  }
-
-  function handleSimulateDemo() {
-    if (!currentJob?.prompt) return
-    setIsGenerating(true)
-    showToast({
-      title: 'Starting Pipeline Simulation',
-      message: 'Running mock generation lifecycle (pending → processing → completed)…',
-      type: 'info',
-    })
-
-    simulateMockGeneration({
-      prompt: currentJob.prompt,
-      outputFormat: currentJob.output_format || 'glb',
-      onStatusChange: (updatedJob) => {
-        setCurrentJob(updatedJob)
-        if (updatedJob.status === 'completed') {
-          setIsGenerating(false)
-          setActiveModelUrl(updatedJob.model_url)
-          showToast({
-            title: '3D Asset Synthesized (Demo Mode)',
-            message: 'Model loaded into the interactive 3D viewer.',
-            type: 'success',
-          })
-        }
-      },
-    }).catch((err) => {
-      setIsGenerating(false)
-      showToast({ title: 'Simulation Error', message: err.message, type: 'error' })
-    })
+    await submitGenerationRequest(promptText, outputFormat)
   }
 
   function handleAssetPreview(asset) {
@@ -298,14 +58,15 @@ function Dashboard() {
   }
 
   function handleDownloadModel(url = activeModelUrl, name, format) {
-    if (!url) return
-    const ext = format || (url.endsWith('.glb') ? 'glb' : 'obj')
+    const resolvedUrl = resolveModelUrl(url, currentJob?.job_id)
+    if (!resolvedUrl) return
+    const ext = format || (resolvedUrl.endsWith('.obj') ? 'obj' : 'glb')
     const filename = (name || currentJob?.prompt?.slice(0, 24) || 'polygen-model')
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '-')
       .replace(/-+/g, '-')
     const a = document.createElement('a')
-    a.href = url
+    a.href = resolvedUrl
     a.download = `${filename}.${ext}`
     document.body.appendChild(a)
     a.click()
@@ -345,16 +106,21 @@ function Dashboard() {
       <section className="dashboard-section">
         <PromptInput onGenerate={handleGenerate} isProcessing={isGenerating} />
 
-        {/* Generation Status Panel (Day 4 Integration) */}
+        {/* Generation Status Panel */}
         {currentJob && (
           <GenerationStatusPanel
             job={currentJob}
-            onDismiss={() => setCurrentJob(null)}
+            isPolling={isPolling}
+            pollingNotice={pollingNotice}
+            pollingError={pollingError}
+            onRetryPolling={retryPolling}
+            onDismiss={dismissJob}
             onViewIn3D={(url) => {
-              if (url) setActiveModelUrl(url)
+              const resolved = resolveModelUrl(url, currentJob?.job_id)
+              if (resolved) setActiveModelUrl(resolved)
               document.getElementById('dashboard-viewer-section')?.scrollIntoView({ behavior: 'smooth' })
             }}
-            onSimulatePipeline={handleSimulateDemo}
+            onSimulatePipeline={runSimulatedDemo}
             onRetry={() => handleGenerate(currentJob.prompt, currentJob.output_format)}
             onDownload={handleDownloadModel}
           />
@@ -383,7 +149,7 @@ function Dashboard() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <h2 className="section-title">Interactive 3D Viewer</h2>
             <span className="badge badge-purple" style={{ fontSize: '11px', textTransform: 'uppercase' }}>
-              {activeModelUrl?.split('.').pop() || 'GLB'}
+              {activeModelUrl?.endsWith('.obj') ? 'OBJ' : (currentJob?.output_format || 'GLB')}
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

@@ -3,6 +3,7 @@ import {
   submitGeneration,
   getGenerationStatus,
   getAssetUrl,
+  resolveModelUrl,
   getApiBaseUrl,
   validatePrompt,
   BadRequestError,
@@ -57,6 +58,15 @@ describe('GenerationService API Layer', () => {
       const jobId = '8f3a5b2c-1234-5678-9abc-def012345678'
       const assetUrl = getAssetUrl(jobId)
       expect(assetUrl).toContain(`/api/v1/generations/${jobId}/asset`)
+    })
+
+    it('resolves relative backend model_url against API base URL', () => {
+      const url = resolveModelUrl('/api/v1/generations/job-abc/asset', 'job-abc')
+      expect(url).toContain('/api/v1/generations/job-abc/asset')
+      expect(url.startsWith('http')).toBe(true)
+
+      const sampleUrl = resolveModelUrl('/models/sample-crystal.obj', 'job-abc')
+      expect(sampleUrl).toBe('/models/sample-crystal.obj')
     })
   })
 
@@ -174,15 +184,49 @@ describe('GenerationService API Layer', () => {
       expect(res.data.status).toBe('processing')
     })
 
-    it('handles 404 or unmounted status endpoints gracefully', async () => {
+    it('handles 404 missing job (backend restart) gracefully with detail message', async () => {
       globalThis.fetch = vi.fn().mockResolvedValue({
         ok: false,
         status: 404,
+        json: async () => ({ detail: "Generation job with ID 'job-nonexistent' not found." }),
       })
 
       const res = await getGenerationStatus('job-nonexistent')
       expect(res.available).toBe(false)
+      expect(res.notFound).toBe(true)
       expect(res.status).toBe(404)
+      expect(res.message).toContain('not found')
+    })
+
+    it('marks HTTP 503 and network errors as transient failures', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 503,
+        json: async () => ({ detail: 'Temporarily busy' }),
+      })
+
+      const res503 = await getGenerationStatus('job-503')
+      expect(res503.available).toBe(false)
+      expect(res503.transient).toBe(true)
+      expect(res503.status).toBe(503)
+
+      globalThis.fetch = vi.fn().mockRejectedValue(new Error('Network down'))
+      const resNet = await getGenerationStatus('job-net')
+      expect(resNet.available).toBe(false)
+      expect(resNet.transient).toBe(true)
+      expect(resNet.status).toBe(0)
+    })
+
+    it('rejects unsupported backend status strings cleanly', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ job_id: 'job-weird', status: 'invented_state' }),
+      })
+
+      const res = await getGenerationStatus('job-weird')
+      expect(res.available).toBe(false)
+      expect(res.fatal).toBe(true)
     })
   })
 })

@@ -150,4 +150,76 @@ describe('GenerationStatusPanel Component', () => {
     fireEvent.click(dismissBtn)
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
+
+  it('always displays Creation and Last Updated timestamps and full UUID without invented percentage', () => {
+    const now = '2026-12-01T12:00:00Z'
+    const job = {
+      job_id: '550e8400-e29b-41d4-a716-446655440000',
+      status: 'processing',
+      prompt: 'Low poly medieval tavern',
+      created_at: now,
+      updated_at: now,
+      output_format: 'glb',
+      is_mock: false,
+    }
+
+    render(<GenerationStatusPanel job={job} isPolling={true} />)
+
+    expect(screen.getByText(/550e8400-e29b-41d4-a716-446655440000/)).toBeInTheDocument()
+    expect(screen.getByText(/Created:/i)).toBeInTheDocument()
+    expect(screen.getByText(/Last Updated:/i)).toBeInTheDocument()
+    expect(screen.getByText(/Monitoring/i)).toBeInTheDocument()
+    // Must not invent progress percentage when backend does not supply progress
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+
+  it('displays backend-supplied progress percentage only when provided', () => {
+    const job = {
+      job_id: 'task-prog-1',
+      status: 'processing',
+      prompt: 'Steampunk compass',
+      created_at: '2026-12-01T12:00:00Z',
+      updated_at: '2026-12-01T12:00:10Z',
+      progress: 65,
+      is_mock: false,
+    }
+
+    render(<GenerationStatusPanel job={job} />)
+    expect(screen.getByText('65%')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '65')
+  })
+
+  it('displays backend restart missing job notice and retry polling action on network interruption', () => {
+    const onRetryPolling = vi.fn()
+    const onRetry = vi.fn()
+    const missingJob = {
+      job_id: '550e8400-e29b-41d4-a716-446655440000',
+      status: 'failed',
+      jobMissing: true,
+      prompt: 'Dragon statue',
+      error_message: 'Job not found after backend restart.',
+      created_at: '2026-12-01T12:00:00Z',
+      updated_at: '2026-12-01T12:01:00Z',
+    }
+
+    const { rerender } = render(
+      <GenerationStatusPanel job={missingJob} onRetry={onRetry} />
+    )
+    expect(screen.getByText(/Job Unavailable — Backend Restarted/i)).toBeInTheDocument()
+    expect(screen.getByText(/Job not found after backend restart/i)).toBeInTheDocument()
+
+    // Interrupted polling banner with Retry Status Check button
+    rerender(
+      <GenerationStatusPanel
+        job={{ ...missingJob, status: 'pending', jobMissing: false, error_message: null }}
+        pollingError="Lost connection while monitoring generation status."
+        onRetryPolling={onRetryPolling}
+        onRetry={onRetry}
+      />
+    )
+    expect(screen.getByText(/Status Monitoring Interrupted/i)).toBeInTheDocument()
+    const retryCheckBtn = screen.getByRole('button', { name: /retry status check/i })
+    fireEvent.click(retryCheckBtn)
+    expect(onRetryPolling).toHaveBeenCalledTimes(1)
+  })
 })

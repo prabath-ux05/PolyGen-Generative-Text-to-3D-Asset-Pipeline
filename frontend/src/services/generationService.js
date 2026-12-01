@@ -1,13 +1,13 @@
 /**
  * PolyGen Generation API Service
  *
- * Implements client-side communication with the FastAPI backend per the Day 1–5
- * backend API contract specification.
+ * Implements client-side communication with the FastAPI backend API contract.
  *
  * Backend endpoints:
- *   - GET  /health               -> Health check
- *   - POST /api/v1/generations   -> Text-to-3D generation request (returns HTTP 503 until engine integrated)
- *   - GET  /api/v1/generations/{id} -> (Planned Day 6+ status endpoint)
+ *   - GET  /health                         -> Health check
+ *   - POST /api/v1/generations             -> Submit Text-to-3D generation job (202 Accepted)
+ *   - GET  /api/v1/generations/{job_id}    -> Retrieve generation job lifecycle status
+ *   - GET  /api/v1/generations/{job_id}/asset -> Stream binary 3D GLB asset
  */
 
 export const MIN_PROMPT_LENGTH = 1
@@ -24,6 +24,24 @@ export const GenerationJobStatus = Object.freeze({
   COMPLETED: 'completed',
   FAILED: 'failed',
 })
+
+export const ACTIVE_JOB_STATUSES = Object.freeze([
+  GenerationJobStatus.PENDING,
+  GenerationJobStatus.PROCESSING,
+])
+
+export const TERMINAL_JOB_STATUSES = Object.freeze([
+  GenerationJobStatus.COMPLETED,
+  GenerationJobStatus.FAILED,
+])
+
+export function isJobActive(status) {
+  return ACTIVE_JOB_STATUSES.includes(String(status || '').toLowerCase())
+}
+
+export function isJobTerminal(status) {
+  return TERMINAL_JOB_STATUSES.includes(String(status || '').toLowerCase())
+}
 
 // Custom Error Classes
 export class GenerationApiError extends Error {
@@ -74,6 +92,13 @@ export class NetworkError extends GenerationApiError {
   }
 }
 
+export class JobNotFoundError extends GenerationApiError {
+  constructor(detail = 'Generation job not found on backend (HTTP 404).', status = 404) {
+    super(detail, status, detail)
+    this.name = 'JobNotFoundError'
+  }
+}
+
 /**
  * Resolves the API base URL from Vite environment variables or defaults to http://localhost:8000.
  */
@@ -91,6 +116,21 @@ export function getApiBaseUrl() {
 export function getAssetUrl(jobId) {
   const baseUrl = getApiBaseUrl()
   return `${baseUrl}/api/v1/generations/${jobId}/asset`
+}
+
+/**
+ * Resolves a backend-supplied model_url or falls back to the job's /asset endpoint.
+ */
+export function resolveModelUrl(modelUrl, jobId) {
+  if (modelUrl && typeof modelUrl === 'string') {
+    if (modelUrl.startsWith('http://') || modelUrl.startsWith('https://') || modelUrl.startsWith('/models/')) {
+      return modelUrl
+    }
+    const baseUrl = getApiBaseUrl()
+    const normalizedPath = modelUrl.startsWith('/') ? modelUrl : `/${modelUrl}`
+    return `${baseUrl}${normalizedPath}`
+  }
+  return jobId ? getAssetUrl(jobId) : null
 }
 
 /**
@@ -260,13 +300,27 @@ export async function submitGeneration({ prompt, outputFormat = OutputFormat.GLB
 }
 
 /**
- * Retrieves the status of an ongoing generation job.
- * Note: Status endpoint (GET /api/v1/generations/{id}) is scheduled for future backend Day 6+.
+ * Retrieves the lifecycle status of a generation job from GET /api/v1/generations/{job_id}.
+ *
+ * Returns a structured result object so polling callers can distinguish:
+ * - { available: true, data } -> Valid job payload (pending, processing, completed, failed)
+ * - { available: false, notFound: true, status: 404, message } -> Job missing (e.g. backend restart)
+ * - { available: false, fatal: true, status: 422, message } -> Invalid job ID
+ * - { available: false, transient: true, status, message } -> Temporary network or 5xx error
  */
 export async function getGenerationStatus(jobId, options = {}) {
+  if (!jobId) {
+    return {
+      available: false,
+      fatal: true,
+      status: 400,
+      message: 'Generation job ID is required to check status.',
+    }
+  }
+
   const { signal } = options
   const baseUrl = getApiBaseUrl()
-  const targetUrl = `${baseUrl}/api/v1/generations/${jobId}`
+  const targetUrl = `${baseUrl}/api/v1/generations/${encodeURIComponent(jobId)}`
 
   try {
     const response = await fetch(targetUrl, {
@@ -275,26 +329,94 @@ export async function getGenerationStatus(jobId, options = {}) {
       signal,
     })
 
-    if (response.status === 404 || response.status === 501 || response.status === 503) {
+    if (response.status === 404) {
+      let detailMsg = ''
+      try {
+        const errorJson = await response.json()
+        if (errorJson?.detail) detailMsg = errorJson.detail
+      } catch {
+        // Response body may be empty in mocked tests or proxies
+      }
       return {
         available: false,
+        notFound: true,
+        status: 404,
+        message:
+          detailMsg ||
+          `Generation job '${jobId}' was not found on the server. The backend may have restarted and cleared in-memory job storage.`,
+      }
+    }
+
+    if (response.status === 422 || response.status === 400) {
+      let detailMsg = `Invalid generation job ID (HTTP ${response.status}).`
+      try {
+        const errorJson = await response.json()
+        if (typeof errorJson?.detail === 'string') {
+          detailMsg = errorJson.detail
+        } else if (Array.isArray(errorJson?.detail)) {
+          detailMsg = errorJson.detail.map((e) => e.msg || e.message).join('; ')
+        }
+      } catch {
+        // Ignore parse error
+      }
+      return {
+        available: false,
+        fatal: true,
         status: response.status,
-        message: 'Generation status endpoint is not yet mounted on backend.',
+        message: detailMsg,
+      }
+    }
+
+    if (response.status >= 500) {
+      let detailMsg = `Backend temporarily unavailable (HTTP ${response.status}).`
+      try {
+        const errorJson = await response.json()
+        if (errorJson?.detail) detailMsg = errorJson.detail
+      } catch {
+        // Use default
+      }
+      return {
+        available: false,
+        transient: true,
+        status: response.status,
+        message: detailMsg,
       }
     }
 
     if (!response.ok) {
-      throw new GenerationApiError(`Failed to fetch job status (HTTP ${response.status})`, response.status)
+      return {
+        available: false,
+        transient: true,
+        status: response.status,
+        message: `Unexpected status response (HTTP ${response.status}).`,
+      }
     }
 
-    const data = await response.json()
-    return { available: true, data }
+    const rawData = await response.json()
+    const normalizedStatus = String(rawData?.status || '').trim().toLowerCase()
+    const supportedStatuses = Object.values(GenerationJobStatus)
+    if (!supportedStatuses.includes(normalizedStatus)) {
+      return {
+        available: false,
+        fatal: true,
+        status: response.status,
+        message: `Unsupported job status '${rawData?.status}' received from backend.`,
+      }
+    }
+
+    const normalizedData = {
+      ...rawData,
+      status: normalizedStatus,
+    }
+    return { available: true, data: normalizedData }
   } catch (err) {
     if (err.name === 'AbortError') throw err
     return {
       available: false,
+      transient: true,
+      status: 0,
       error: err.message,
-      message: 'Status endpoint unreachable.',
+      message: 'Temporary network failure while checking generation status. Ensure the FastAPI server is reachable.',
     }
   }
 }

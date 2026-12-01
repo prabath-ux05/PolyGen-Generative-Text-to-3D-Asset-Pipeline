@@ -31,9 +31,13 @@ function ModelLoader({
     let isMounted = true
     let loadedObject = null
 
-    // Determine loader type by file extension
+    // Determine loader type by file extension or backend binary GLB asset endpoint
     const cleanUrl = url.split('?')[0].toLowerCase()
-    const isGLTF = cleanUrl.endsWith('.gltf') || cleanUrl.endsWith('.glb')
+    const isGLTF =
+      cleanUrl.endsWith('.gltf') ||
+      cleanUrl.endsWith('.glb') ||
+      cleanUrl.endsWith('/asset') ||
+      cleanUrl.endsWith('/download')
 
     if (onProgress) onProgress(10)
 

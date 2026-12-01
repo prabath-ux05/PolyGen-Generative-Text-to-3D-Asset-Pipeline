@@ -84,10 +84,7 @@
   background: var(--bg-card, #1e2235);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   color: var(--text-secondary, #9ba3c0);
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-all;
 }
 
 .gen-status-actions-top {
@@ -324,6 +321,152 @@
   font-size: 11.5px;
   color: #d1d5db;
   margin: 0;
+}
+
+.gen-polling-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(91, 141, 239, 0.14);
+  color: #93c5fd;
+  border: 1px solid rgba(91, 141, 239, 0.3);
+  font-weight: 500;
+}
+
+.gen-status-info-box {
+  border-radius: var(--radius-md, 10px);
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.gen-status-info-box svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.gen-status-info-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.gen-status-info-content strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.gen-status-info-content p {
+  font-size: 12px;
+  margin: 0;
+  line-height: 1.45;
+}
+
+.gen-status-pending-box {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.25);
+  color: #fde68a;
+}
+
+.gen-status-pending-box svg {
+  color: #fbbf24;
+}
+
+.gen-status-pending-box p {
+  color: #fcd34d;
+}
+
+.gen-status-processing-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.gen-status-processing-section .gen-status-activity {
+  margin-bottom: 0;
+}
+
+.gen-status-processing-box {
+  background: rgba(124, 92, 252, 0.1);
+  border: 1px solid rgba(124, 92, 252, 0.28);
+  color: #e0e7ff;
+  margin-bottom: 0;
+}
+
+.gen-status-processing-box svg {
+  color: #a78bfa;
+}
+
+.gen-status-processing-box p {
+  color: #c7d2fe;
+}
+
+.gen-status-processing-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gen-progress-percent {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  color: #c7d2fe;
+}
+
+.gen-determinate-bar {
+  height: 5px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.gen-determinate-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #7c5cfc, #5b8def);
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+
+.gen-status-completed-box {
+  background: rgba(34, 197, 94, 0.08);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  color: #bbf7d0;
+}
+
+.gen-status-completed-box svg {
+  color: #4ade80;
+}
+
+.gen-status-completed-box p {
+  color: #86efac;
+}
+
+.gen-status-warning-banner {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: var(--radius-md, 10px);
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #fde68a;
+}
+
+.gen-status-warning-banner svg {
+  color: #fbbf24;
+  flex-shrink: 0;
 }
 
 /* Footer Actions */
