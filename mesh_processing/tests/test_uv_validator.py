@@ -9,19 +9,20 @@ from mesh_processing.uv_validator import validate_uv
 
 
 def create_mesh_with_uv():
-    """Create a cube with valid UV coordinates."""
-    mesh = trimesh.creation.box()
+    """Create a triangle mesh with valid UV coordinates."""
+    mesh = trimesh.Trimesh(
+        vertices=[
+            [0, 0, 0],
+            [1, 0, 0],
+            [0, 1, 0],
+        ],
+        faces=[[0, 1, 2]],
+    )
 
-    # Assign one UV coordinate to each vertex.
     uv = np.array([
         [0.0, 0.0],
         [1.0, 0.0],
-        [1.0, 1.0],
         [0.0, 1.0],
-        [0.25, 0.25],
-        [0.75, 0.25],
-        [0.75, 0.75],
-        [0.25, 0.75],
     ])
 
     mesh.visual = trimesh.visual.TextureVisuals(uv=uv)
@@ -38,6 +39,7 @@ def test_valid_uv_coordinates():
     assert report["has_uv"] is True
     assert report["is_valid"] is True
     assert report["uv_count"] == len(mesh.vertices)
+    assert report["degenerate_face_count"] == 0
     assert report["quality_status"] == "good"
     assert report["warnings"] == []
 
@@ -51,8 +53,10 @@ def test_missing_uv_coordinates():
     assert report["has_uv"] is False
     assert report["is_valid"] is False
     assert report["quality_status"] == "warning"
-    assert any("does not contain UV" in warning
-               for warning in report["warnings"])
+    assert any(
+        "does not contain UV" in warning
+        for warning in report["warnings"]
+    )
 
 
 def test_uv_outside_valid_range():
@@ -80,7 +84,32 @@ def test_uv_with_non_finite_values():
     report = validate_uv(mesh)
 
     assert report["is_valid"] is False
-    assert any("non-finite" in warning for warning in report["warnings"])
+    assert any(
+        "non-finite" in warning
+        for warning in report["warnings"]
+    )
+
+
+def test_degenerate_uv_faces():
+    """Faces with zero UV area should generate a warning."""
+    mesh = create_mesh_with_uv()
+
+    uv = np.array([
+        [0.0, 0.0],
+        [0.5, 0.5],
+        [1.0, 1.0],
+    ])
+
+    mesh.visual = trimesh.visual.TextureVisuals(uv=uv)
+
+    report = validate_uv(mesh)
+
+    assert report["is_valid"] is False
+    assert report["degenerate_face_count"] == 1
+    assert any(
+        "degenerate UV coordinates" in warning
+        for warning in report["warnings"]
+    )
 
 
 def test_invalid_mesh_input():

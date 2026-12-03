@@ -57,13 +57,24 @@ def test_uv_is_generated_when_missing(texture_file):
 def test_existing_valid_uv_is_preserved(texture_file):
     mesh = trimesh.creation.box()
 
-    original_uv = np.zeros((len(mesh.vertices), 2))
-    original_uv[:, 0] = np.linspace(0, 1, len(mesh.vertices))
+    # Assign non-collinear UV coordinates to the cube vertices.
+    angles = np.linspace(
+        0,
+        2 * np.pi,
+        len(mesh.vertices),
+        endpoint=False,
+    )
+
+    original_uv = np.column_stack((
+        0.5 + 0.5 * np.cos(angles),
+        0.5 + 0.5 * np.sin(angles),
+    ))
 
     mesh.visual = trimesh.visual.TextureVisuals(uv=original_uv.copy())
 
     textured_mesh, report = apply_texture(mesh, texture_file)
 
+    assert report["success"] is True
     assert report["uv_generated"] is False
     assert np.allclose(textured_mesh.visual.uv, original_uv)
 
