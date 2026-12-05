@@ -1,26 +1,51 @@
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { Component, memo, useState, useRef, useCallback, useEffect } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls, ContactShadows } from '@react-three/drei'
 import ModelLoader from './ModelLoader.jsx'
 import ViewerControls from './ViewerControls.jsx'
 import { ViewerEmptyState, ViewerErrorState, ViewerLoadingState } from './ViewerFallback.jsx'
+import {
+  DEFAULT_FOV_DEG,
+  MIN_CAMERA_DISTANCE,
+  MAX_CAMERA_DISTANCE,
+  computeCameraPosition,
+} from './viewerUtils.js'
 import './ModelViewer.css'
 
-const CAMERA_PRESETS = {
-  reset: [3.5, 2.5, 4.5],
-  fit: [2.8, 2.0, 3.6],
-  front: [0, 0, 5.5],
-  side: [5.5, 0, 0],
-  top: [0, 6.0, 0.001],
-  iso: [4.2, 3.2, 4.2],
+class ViewerCanvasErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { hasError: false, errorMessage: '' }
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'WebGL rendering context failed to initialize.',
+    }
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, errorMessage: '' })
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback?.(this.state.errorMessage) || null
+    }
+    return this.props.children
+  }
 }
 
-function SceneContent({
+const SceneContent = memo(function SceneContent({
   modelUrl,
   textureUrl,
   showTexture,
   wireframe,
   showGrid,
+  groundY,
   lightingPreset,
   onModelLoaded,
   onModelError,
@@ -30,58 +55,61 @@ function SceneContent({
 }) {
   return (
     <>
-      {/* ── Lighting Presets (Task 1: Studio, Soft, Default) ── */}
+      {/* ── Scene Lighting Presets ── */}
       {lightingPreset === 'studio' ? (
         <>
-          <ambientLight intensity={0.35} color="#c7d2fe" />
+          <ambientLight intensity={0.4} color="#c7d2fe" />
+          <hemisphereLight args={['#e0e7ff', '#141829', 0.45]} />
           <directionalLight
             position={[7, 9, 6]}
-            intensity={1.8}
+            intensity={1.75}
             color="#ffffff"
             castShadow
             shadow-mapSize-width={1024}
             shadow-mapSize-height={1024}
           />
-          <directionalLight position={[-5, 6, -6]} intensity={1.2} color="#a5b4fc" />
-          <directionalLight position={[-6, 2, 4]} intensity={0.4} color="#60a5fa" />
-          <directionalLight position={[0, -3, 0]} intensity={0.2} />
+          <directionalLight position={[-5, 6, -6]} intensity={1.15} color="#a5b4fc" />
+          <directionalLight position={[-6, 2, 4]} intensity={0.45} color="#60a5fa" />
+          <directionalLight position={[0, -3, 0]} intensity={0.25} />
         </>
       ) : lightingPreset === 'soft' ? (
         <>
           <ambientLight intensity={0.95} color="#f8fafc" />
-          <directionalLight position={[4, 6, 4]} intensity={0.6} color="#fed7aa" />
-          <directionalLight position={[-4, 4, -4]} intensity={0.5} color="#e0e7ff" />
+          <hemisphereLight args={['#ffffff', '#334155', 0.5]} />
+          <directionalLight position={[4, 6, 4]} intensity={0.65} color="#fed7aa" />
+          <directionalLight position={[-4, 4, -4]} intensity={0.55} color="#e0e7ff" />
           <directionalLight position={[0, 5, 0]} intensity={0.4} />
         </>
       ) : (
         /* Default Balanced Lighting */
         <>
-          <ambientLight intensity={0.7} />
+          <ambientLight intensity={0.68} />
+          <hemisphereLight args={['#e2e8f0', '#181c2e', 0.45]} />
           <directionalLight
             position={[6, 8, 6]}
-            intensity={1.2}
+            intensity={1.25}
             castShadow
             shadow-mapSize-width={1024}
             shadow-mapSize-height={1024}
           />
-          <directionalLight position={[-6, 4, -4]} intensity={0.5} />
-          <directionalLight position={[0, -4, 0]} intensity={0.2} />
+          <directionalLight position={[-6, 4, -4]} intensity={0.55} />
+          <directionalLight position={[0, -4, 0]} intensity={0.25} />
         </>
       )}
 
-      {/* ── Reference Grid & Ground Reference ── */}
+      {/* ── Reference Grid & Ground Contact Shadow ── */}
       {showGrid && (
         <>
           <gridHelper
-            args={[10, 20, '#7c5cfc', '#242840']}
-            position={[0, -1.6, 0]}
+            args={[12, 24, '#7c5cfc', '#242840']}
+            position={[0, groundY, 0]}
           />
           <ContactShadows
-            position={[0, -1.59, 0]}
-            opacity={0.6}
-            scale={8}
-            blur={2}
-            far={4}
+            position={[0, groundY + 0.01, 0]}
+            opacity={0.55}
+            scale={9}
+            blur={2.2}
+            far={4.5}
           />
         </>
       )}
@@ -100,19 +128,22 @@ function SceneContent({
         />
       )}
 
-      {/* ── Orbit Controls ── */}
+      {/* ── Interactive Orbit Controls (Rotate, Zoom, Pan) ── */}
       <OrbitControls
         ref={controlsRef}
         makeDefault
+        enableRotate
+        enableZoom
+        enablePan
         enableDamping
         dampingFactor={0.06}
-        minDistance={1.2}
-        maxDistance={25}
-        maxPolarAngle={Math.PI / 2 + 0.08}
+        minDistance={MIN_CAMERA_DISTANCE}
+        maxDistance={MAX_CAMERA_DISTANCE}
+        maxPolarAngle={Math.PI / 2 + 0.12}
       />
     </>
   )
-}
+})
 
 function ModelViewer({
   modelUrl: initialModelUrl = '',
@@ -120,6 +151,9 @@ function ModelViewer({
   showTexture: initialShowTexture = true,
   generationId = null,
   assetName = null,
+  externalError = null,
+  canDownload = true,
+  isDownloading = false,
   onModelLoaded: parentOnLoaded,
   onDownload = null,
   height = '480px',
@@ -134,30 +168,48 @@ function ModelViewer({
   const [textureStatus, setTextureStatus] = useState(null)
 
   const [modelStats, setModelStats] = useState(null)
-  const [isLoading, setIsLoading] = useState(false)
+  const [groundY, setGroundY] = useState(-1.62)
+  const [isLoading, setIsLoading] = useState(Boolean(initialModelUrl))
   const [loadProgress, setLoadProgress] = useState(0)
   const [loadError, setLoadError] = useState(null)
 
-  // Viewport Settings (Task 1)
+  // Viewport Settings
   const [showGrid, setShowGrid] = useState(true)
   const [wireframe, setWireframe] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const [lightingPreset, setLightingPreset] = useState('default') // 'default' | 'studio' | 'soft'
-  const [backgroundPreset, setBackgroundPreset] = useState('nebula') // 'nebula' | 'studio' | 'black' | 'cyber'
+  const [lightingPreset, setLightingPreset] = useState('default')
+  const [backgroundPreset, setBackgroundPreset] = useState('nebula')
 
   // Sync prop changes
   useEffect(() => {
+    if (externalError) {
+      setIsLoading(false)
+      setLoadProgress(0)
+      setModelStats(null)
+      setLoadError(
+        typeof externalError === 'string'
+          ? { type: 'invalid', message: externalError }
+          : externalError
+      )
+      setCurrentUrl('')
+      return
+    }
+
     if (initialModelUrl !== undefined) {
       setCurrentUrl(initialModelUrl)
       if (initialModelUrl) {
         setIsLoading(true)
+        setLoadProgress(10)
         setLoadError(null)
       } else {
         setIsLoading(false)
+        setLoadProgress(0)
         setModelStats(null)
+        setLoadError(null)
+        setGroundY(-1.62)
       }
     }
-  }, [initialModelUrl])
+  }, [initialModelUrl, externalError])
 
   useEffect(() => {
     setCurrentTextureUrl(initialTextureUrl)
@@ -167,29 +219,64 @@ function ModelViewer({
     setShowTexture(initialShowTexture)
   }, [initialShowTexture])
 
-  // Fullscreen change listener
+  // Fullscreen change listener & Escape fallback
   useEffect(() => {
     function handleFullscreenChange() {
       setIsFullscreen(!!document.fullscreenElement)
     }
+    function handleKeyDown(e) {
+      if (e.key === 'Escape' && isFullscreen && !document.fullscreenElement) {
+        setIsFullscreen(false)
+      }
+    }
     document.addEventListener('fullscreenchange', handleFullscreenChange)
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange)
-  }, [])
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isFullscreen])
 
-  // Callbacks
+  const applyCameraPreset = useCallback(
+    (presetKey, radiusOverride) => {
+      if (!controlsRef.current) return
+      const controls = controlsRef.current
+      const radius = radiusOverride ?? modelStats?.boundingRadius ?? 2.0
+      const targetPos = computeCameraPosition(presetKey, radius, DEFAULT_FOV_DEG)
+      const camera = controls.object
+
+      if (camera) {
+        camera.position.set(...targetPos)
+        camera.lookAt(0, 0, 0)
+      }
+      controls.target.set(0, 0, 0)
+      controls.update()
+    },
+    [modelStats?.boundingRadius]
+  )
+
   const handleModelLoaded = useCallback(
     (stats) => {
       setIsLoading(false)
       setLoadError(null)
       setModelStats(stats)
+      if (typeof stats?.groundY === 'number' && Number.isFinite(stats.groundY)) {
+        setGroundY(stats.groundY)
+      }
+      applyCameraPreset('reset', stats?.boundingRadius)
       if (parentOnLoaded) parentOnLoaded(stats)
     },
-    [parentOnLoaded]
+    [applyCameraPreset, parentOnLoaded]
   )
 
   const handleModelError = useCallback((err) => {
     setIsLoading(false)
-    setLoadError(err)
+    setLoadProgress(0)
+    setLoadError(
+      typeof err === 'string'
+        ? { type: 'invalid', message: err }
+        : err || { type: 'invalid', message: 'Failed to load 3D model.' }
+    )
     setModelStats(null)
   }, [])
 
@@ -201,59 +288,66 @@ function ModelViewer({
     setTextureStatus(statusObj)
   }, [])
 
-  // Camera Preset Controls (Task 1: Reset, Fit, Front, Side, Top, Iso)
-  const handleSetCameraView = useCallback((presetKey) => {
-    if (!controlsRef.current) return
-    const controls = controlsRef.current
-    const targetPos = CAMERA_PRESETS[presetKey] || CAMERA_PRESETS.reset
-    const camera = controls.object
+  const handleSetCameraView = useCallback(
+    (presetKey) => {
+      applyCameraPreset(presetKey)
+    },
+    [applyCameraPreset]
+  )
 
-    if (camera) {
-      camera.position.set(...targetPos)
-      camera.lookAt(0, 0, 0)
-    }
-    controls.target.set(0, 0, 0)
+  const handleZoomIn = useCallback(() => {
+    const controls = controlsRef.current
+    if (!controls?.object) return
+    const camera = controls.object
+    const offset = camera.position.clone().sub(controls.target)
+    const nextLen = Math.max(MIN_CAMERA_DISTANCE, offset.length() * 0.82)
+    offset.setLength(nextLen)
+    camera.position.copy(controls.target).add(offset)
     controls.update()
   }, [])
 
-  const handleZoomIn = useCallback(() => {
-    if (controlsRef.current?.object) {
-      const camera = controlsRef.current.object
-      camera.position.multiplyScalar(0.85)
-      controlsRef.current.update()
-    }
-  }, [])
-
   const handleZoomOut = useCallback(() => {
-    if (controlsRef.current?.object) {
-      const camera = controlsRef.current.object
-      camera.position.multiplyScalar(1.18)
-      controlsRef.current.update()
-    }
+    const controls = controlsRef.current
+    if (!controls?.object) return
+    const camera = controls.object
+    const offset = camera.position.clone().sub(controls.target)
+    const nextLen = Math.min(MAX_CAMERA_DISTANCE, offset.length() * 1.22)
+    offset.setLength(nextLen)
+    camera.position.copy(controls.target).add(offset)
+    controls.update()
   }, [])
 
   const handleToggleFullscreen = useCallback(() => {
     if (!containerRef.current) return
-    if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen().catch(() => {
+    if (!document.fullscreenElement && !isFullscreen) {
+      if (typeof containerRef.current.requestFullscreen === 'function') {
+        containerRef.current.requestFullscreen().catch(() => {
+          setIsFullscreen(true)
+        })
+      } else {
         setIsFullscreen(true)
-      })
-    } else {
+      }
+    } else if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {
         setIsFullscreen(false)
       })
+    } else {
+      setIsFullscreen(false)
     }
-  }, [])
+  }, [isFullscreen])
 
   const handleSelectModel = useCallback((url) => {
     setLoadError(null)
+    setTextureStatus(null)
     setCurrentUrl(url)
     if (url) {
       setIsLoading(true)
       setLoadProgress(15)
     } else {
       setIsLoading(false)
+      setLoadProgress(0)
       setModelStats(null)
+      setGroundY(-1.62)
     }
   }, [])
 
@@ -267,6 +361,8 @@ function ModelViewer({
     setTimeout(() => setCurrentUrl(reloadUrl), 50)
   }, [currentUrl])
 
+  const defaultCameraPos = computeCameraPosition('reset', 2.0, DEFAULT_FOV_DEG)
+
   return (
     <div
       ref={containerRef}
@@ -275,37 +371,54 @@ function ModelViewer({
       } ${className}`}
       style={{ height: isFullscreen ? '100vh' : height }}
     >
-      {/* ── 3D WebGL Canvas ── */}
+      {/* ── 3D WebGL Canvas wrapped in ErrorBoundary ── */}
       <div className="viewer-canvas-wrapper">
-        <Canvas
-          camera={{ position: CAMERA_PRESETS.reset, fov: 45, near: 0.1, far: 1000 }}
-          dpr={[1, 2]}
-          gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
+        <ViewerCanvasErrorBoundary
+          resetKey={currentUrl}
+          fallback={(errMsg) => (
+            <ViewerErrorState
+              error={{ type: 'invalid', message: errMsg }}
+              onRetry={handleRetry}
+              onFallback={() => handleSelectModel('/models/sample-polygen.glb')}
+            />
+          )}
         >
-          <SceneContent
-            modelUrl={currentUrl}
-            textureUrl={currentTextureUrl}
-            showTexture={showTexture}
-            wireframe={wireframe}
-            showGrid={showGrid}
-            lightingPreset={lightingPreset}
-            onModelLoaded={handleModelLoaded}
-            onModelError={handleModelError}
-            onModelProgress={handleModelProgress}
-            onTextureStatus={handleTextureStatus}
-            controlsRef={controlsRef}
-          />
-        </Canvas>
+          <Canvas
+            shadows
+            camera={{ position: defaultCameraPos, fov: DEFAULT_FOV_DEG, near: 0.1, far: 1000 }}
+            dpr={[1, 2]}
+            gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
+          >
+            <SceneContent
+              modelUrl={currentUrl}
+              textureUrl={currentTextureUrl}
+              showTexture={showTexture}
+              wireframe={wireframe}
+              showGrid={showGrid}
+              groundY={groundY}
+              lightingPreset={lightingPreset}
+              onModelLoaded={handleModelLoaded}
+              onModelError={handleModelError}
+              onModelProgress={handleModelProgress}
+              onTextureStatus={handleTextureStatus}
+              controlsRef={controlsRef}
+            />
+          </Canvas>
+        </ViewerCanvasErrorBoundary>
       </div>
 
       {/* ── Overlays: Empty, Loading, Error ── */}
-      {!currentUrl && !isLoading && (
+      {!currentUrl && !isLoading && !loadError && (
         <ViewerEmptyState onSelectSample={handleSelectModel} />
       )}
 
       {isLoading && (
         <ViewerLoadingState
-          message={`Loading 3D asset (${currentUrl.split('/').pop()})…`}
+          message={`Loading 3D asset (${
+            currentUrl.toLowerCase().endsWith('/asset') || currentUrl.toLowerCase().endsWith('/download')
+              ? 'Generated GLB'
+              : currentUrl.split('/').pop() || 'GLB'
+          })…`}
           progress={loadProgress}
         />
       )}
@@ -313,19 +426,19 @@ function ModelViewer({
       {loadError && (
         <ViewerErrorState
           error={loadError}
-          onRetry={handleRetry}
-          onFallback={() => handleSelectModel('/models/sample-crystal.obj')}
+          onRetry={currentUrl ? handleRetry : undefined}
+          onFallback={() => handleSelectModel('/models/sample-polygen.glb')}
         />
       )}
 
-      {/* Texture Notice Overlay when texture is missing or fallback applied */}
+      {/* Texture Notice Overlay when external texture fails */}
       {textureStatus?.status === 'error' && (
         <div className="viewer-texture-notice" role="alert">
           <span>⚠️ {textureStatus.message}</span>
         </div>
       )}
 
-      {/* ── Toolbar & Top Controls (Task 1 & Task 2) ── */}
+      {/* ── Toolbar & Top Controls ── */}
       <ViewerControls
         onSetCameraView={handleSetCameraView}
         onZoomIn={handleZoomIn}
@@ -348,6 +461,8 @@ function ModelViewer({
         generationId={generationId}
         assetName={assetName}
         onSelectModel={handleSelectModel}
+        canDownload={canDownload && !loadError}
+        isDownloading={isDownloading}
         onDownload={onDownload}
       />
 

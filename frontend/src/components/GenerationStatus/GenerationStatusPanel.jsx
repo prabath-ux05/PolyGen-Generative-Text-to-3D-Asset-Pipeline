@@ -31,8 +31,10 @@ function formatTimestamp(isoString) {
 export function GenerationStatusPanel({
   job,
   isPolling = false,
+  isDownloading = false,
   pollingNotice = null,
   pollingError = null,
+  downloadError = null,
   onRetryPolling,
   onDismiss,
   onViewIn3D,
@@ -70,6 +72,8 @@ export function GenerationStatusPanel({
   const clampedProgress = hasBackendProgress
     ? Math.max(0, Math.min(100, Math.round(job.progress)))
     : null
+  const completedModelUrl = job.resolved_model_url || job.model_url || ''
+  const hasValidModelUrl = Boolean(completedModelUrl) && !job.model_url_error
 
   return (
     <div
@@ -199,7 +203,7 @@ export function GenerationStatusPanel({
         </div>
       )}
 
-      {isCompleted && (
+      {isCompleted && !job.model_url_error && (
         <div className="gen-status-info-box gen-status-completed-box">
           <CheckCircle2 size={16} />
           <div className="gen-status-info-content">
@@ -207,6 +211,26 @@ export function GenerationStatusPanel({
             <p>
               Your 3D asset is ready and prepared for interactive inspection and download.
             </p>
+          </div>
+        </div>
+      )}
+
+      {isCompleted && job.model_url_error && (
+        <div className="gen-status-error-box" role="alert">
+          <AlertCircle size={18} />
+          <div className="gen-status-error-text">
+            <h5>Generated Asset URL Unavailable</h5>
+            <p>{job.model_url_error}</p>
+          </div>
+        </div>
+      )}
+
+      {downloadError && (
+        <div className="gen-status-error-box" role="alert">
+          <AlertCircle size={18} />
+          <div className="gen-status-error-text">
+            <h5>Download Failed</h5>
+            <p>{downloadError}</p>
           </div>
         </div>
       )}
@@ -266,12 +290,12 @@ export function GenerationStatusPanel({
 
       {/* ── Action Buttons ── */}
       <div className="gen-status-footer">
-        {isCompleted && (
+        {isCompleted && hasValidModelUrl && (
           <>
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => onViewIn3D && onViewIn3D(job.model_url || '/models/sample-crystal.obj')}
+              onClick={() => onViewIn3D && onViewIn3D(completedModelUrl)}
             >
               <Eye size={13} />
               Inspect in 3D Viewer
@@ -280,17 +304,27 @@ export function GenerationStatusPanel({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
+                disabled={isDownloading}
                 onClick={() =>
                   onDownload(
-                    job.model_url || '/models/sample-crystal.obj',
+                    completedModelUrl,
                     job.prompt,
                     job.output_format
                   )
                 }
-                title="Download 3D model asset"
+                title="Download generated 3D model asset"
               >
-                <Download size={13} />
-                Download Model ({job.output_format ? String(job.output_format).toUpperCase() : 'GLB'})
+                {isDownloading ? (
+                  <>
+                    <Loader2 size={13} className="spin-icon" />
+                    Downloading…
+                  </>
+                ) : (
+                  <>
+                    <Download size={13} />
+                    Download Model ({job.output_format ? String(job.output_format).toUpperCase() : 'GLB'})
+                  </>
+                )}
               </button>
             )}
           </>
@@ -330,7 +364,7 @@ export function GenerationStatusPanel({
           </button>
         )}
 
-        {isCompleted && (
+        {isCompleted && hasValidModelUrl && (
           <span
             className="text-secondary"
             style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}

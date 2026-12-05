@@ -90,4 +90,47 @@ describe('ModelViewer Fallback Components', () => {
       expect(fillBar).toHaveStyle({ width: '65%' })
     })
   })
+
+  describe('ViewerErrorState - Invalid GLB, Failed Download, Unsupported Model', () => {
+    it('renders distinct Invalid GLB badge when structured error type is invalid', () => {
+      render(
+        <ViewerErrorState
+          error={{ type: 'invalid', message: 'Invalid or corrupt GLB file: Unexpected header.' }}
+          onRetry={vi.fn()}
+        />
+      )
+
+      expect(screen.getByText(/Invalid GLB/i)).toBeInTheDocument()
+      expect(screen.getByText(/Invalid or corrupt GLB file/i)).toBeInTheDocument()
+    })
+
+    it('renders Failed Download badge when structured error type is download', () => {
+      render(
+        <ViewerErrorState
+          error={{ type: 'download', message: 'Failed to download 3D model (HTTP 404)' }}
+          onRetry={vi.fn()}
+        />
+      )
+
+      expect(screen.getByText(/Failed Download/i)).toBeInTheDocument()
+      expect(screen.getByText(/Failed to download 3D model/i)).toBeInTheDocument()
+    })
+
+    it('renders Unsupported Model heading and badge when error type is unsupported', () => {
+      render(
+        <ViewerErrorState
+          error={{
+            type: 'unsupported',
+            message: 'Unsupported 3D model format (.FBX). PolyGen viewer supports GLB, GLTF, and OBJ files.',
+          }}
+          onFallback={vi.fn()}
+        />
+      )
+
+      expect(screen.getByText(/Unsupported Model/i)).toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: /Unsupported 3D model format/i })
+      ).toBeInTheDocument()
+    })
+  })
 })

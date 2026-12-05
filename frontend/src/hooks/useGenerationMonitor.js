@@ -3,7 +3,8 @@ import {
   submitGeneration,
   getGenerationStatus,
   simulateMockGeneration,
-  resolveModelUrl,
+  validateAndResolveModelUrl,
+  downloadModelAsset,
   GenerationJobStatus,
   isJobActive,
   BadRequestError,
@@ -42,6 +43,8 @@ export function useGenerationMonitor({
   const [isSimulating, setIsSimulating] = useState(false)
   const [pollingNotice, setPollingNotice] = useState(null)
   const [pollingError, setPollingError] = useState(null)
+  const [isDownloading, setIsDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState(null)
 
   const isMountedRef = useRef(true)
   const pollSessionRef = useRef(0)
@@ -51,6 +54,48 @@ export function useGenerationMonitor({
   const isSubmittingRef = useRef(false)
   const isPollingRef = useRef(false)
   const isSimulatingRef = useRef(false)
+  const isDownloadingRef = useRef(false)
+  const currentJobRef = useRef(null)
+
+  useEffect(() => {
+    currentJobRef.current = currentJob
+  }, [currentJob])
+
+  const finalizeCompletedJob = useCallback((jobObj) => {
+    const resolved = validateAndResolveModelUrl(jobObj?.model_url)
+    const finalizedJob = {
+      ...jobObj,
+      resolved_model_url: resolved.valid ? resolved.url : null,
+      model_url_error: resolved.valid ? null : resolved.error,
+    }
+
+    setCurrentJob((prev) => ({
+      ...prev,
+      ...finalizedJob,
+      prompt: finalizedJob.prompt || prev?.prompt,
+      output_format: finalizedJob.output_format || prev?.output_format,
+      created_at: finalizedJob.created_at || prev?.created_at,
+    }))
+
+    callbacksRef.current.onCompleted?.(finalizedJob)
+
+    if (resolved.valid) {
+      callbacksRef.current.onToast?.({
+        title: '3D Model Generation Complete!',
+        message: 'Generated GLB asset loaded into the interactive 3D viewer.',
+        type: 'success',
+      })
+    } else {
+      callbacksRef.current.onToast?.({
+        title: 'Asset URL Unavailable',
+        message: resolved.error || 'Completed generation did not return a valid model_url.',
+        type: 'error',
+        duration: 6000,
+      })
+    }
+
+    return finalizedJob
+  }, [])
 
   // Keep latest callbacks in refs to avoid recreating polling loops
   const callbacksRef = useRef({ onCompleted, onFailed, onJobMissing, onToast })
@@ -196,14 +241,7 @@ export function useGenerationMonitor({
 
           if (jobData.status === GenerationJobStatus.COMPLETED) {
             stopPolling()
-            const resolvedUrl = resolveModelUrl(jobData.model_url, normalizedJob.job_id)
-            const completedJob = { ...normalizedJob, resolved_model_url: resolvedUrl }
-            callbacksRef.current.onCompleted?.(completedJob)
-            callbacksRef.current.onToast?.({
-              title: '3D Model Generation Complete!',
-              message: 'Model is ready and loaded into the interactive 3D viewer.',
-              type: 'success',
-            })
+            finalizeCompletedJob(normalizedJob)
             return
           }
 
@@ -294,7 +332,7 @@ export function useGenerationMonitor({
       // Start first poll after configured interval
       scheduleNext(pollIntervalMs)
     },
-    [clearScheduledPoll, maxPollAttempts, maxTransientRetries, pollIntervalMs, stopPolling]
+    [clearScheduledPoll, finalizeCompletedJob, maxPollAttempts, maxTransientRetries, pollIntervalMs, stopPolling]
   )
 
   const submitGenerationRequest = useCallback(
@@ -355,8 +393,7 @@ export function useGenerationMonitor({
           })
           startPolling(jobResponse.job_id)
         } else if (jobResponse.status === GenerationJobStatus.COMPLETED) {
-          const resolvedUrl = resolveModelUrl(jobResponse.model_url, jobResponse.job_id)
-          callbacksRef.current.onCompleted?.({ ...jobResponse, resolved_model_url: resolvedUrl })
+          finalizeCompletedJob(jobResponse)
         } else if (jobResponse.status === GenerationJobStatus.FAILED) {
           callbacksRef.current.onFailed?.(jobResponse)
         }
@@ -457,7 +494,7 @@ export function useGenerationMonitor({
         return null
       }
     },
-    [startPolling, stopPolling]
+    [finalizeCompletedJob, startPolling, stopPolling]
   )
 
   const retryPolling = useCallback(() => {
@@ -517,16 +554,92 @@ export function useGenerationMonitor({
     })
   }, [currentJob?.output_format, currentJob?.prompt, stopPolling])
 
+  const downloadGeneratedAsset = useCallback(async (overrideUrl, overrideName, overrideFormat) => {
+    if (isDownloadingRef.current) return null
+
+    const job = currentJobRef.current
+    const isCompletedJob = job?.status === GenerationJobStatus.COMPLETED
+
+    if (!isCompletedJob && !overrideUrl) {
+      const msg = 'Download is only available after a generation completes successfully.'
+      setDownloadError(msg)
+      callbacksRef.current.onToast?.({
+        title: 'Download Unavailable',
+        message: msg,
+        type: 'warning',
+      })
+      return null
+    }
+
+    const targetUrl = overrideUrl || job?.resolved_model_url || job?.model_url
+    const targetFormat = overrideFormat || job?.output_format || 'glb'
+    const targetPrompt = overrideName || job?.prompt
+
+    isDownloadingRef.current = true
+    setIsDownloading(true)
+    setDownloadError(null)
+
+    callbacksRef.current.onToast?.({
+      title: 'Downloading 3D Asset…',
+      message: `Retrieving ${String(targetFormat).toUpperCase()} model from server…`,
+      type: 'info',
+    })
+
+    try {
+      const result = await downloadModelAsset({
+        modelUrl: targetUrl,
+        prompt: targetPrompt,
+        jobId: job?.job_id,
+        format: targetFormat,
+      })
+
+      if (!isMountedRef.current) return result
+      isDownloadingRef.current = false
+      setIsDownloading(false)
+
+      callbacksRef.current.onToast?.({
+        title: '3D Model Downloaded',
+        message: `Saved ${result.filename} (${Math.max(1, Math.round(result.sizeBytes / 1024))} KB)`,
+        type: 'success',
+      })
+      return result
+    } catch (err) {
+      isDownloadingRef.current = false
+      if (!isMountedRef.current) return null
+      setIsDownloading(false)
+      if (err.name === 'AbortError') return null
+
+      const msg = err.message || 'Failed to download generated 3D model.'
+      setDownloadError(msg)
+      callbacksRef.current.onToast?.({
+        title: 'Download Failed',
+        message: msg,
+        type: 'error',
+        duration: 6000,
+      })
+      return null
+    }
+  }, [])
+
   const dismissJob = useCallback(() => {
     stopPolling()
     isSubmittingRef.current = false
     isSimulatingRef.current = false
+    isDownloadingRef.current = false
     setIsSubmitting(false)
     setIsSimulating(false)
+    setIsDownloading(false)
     setPollingNotice(null)
     setPollingError(null)
+    setDownloadError(null)
     setCurrentJob(null)
   }, [stopPolling])
+
+  const canDownloadGenerated = Boolean(
+    currentJob?.status === GenerationJobStatus.COMPLETED &&
+      currentJob?.resolved_model_url &&
+      !currentJob?.model_url_error
+  )
 
   return {
     currentJob,
@@ -534,14 +647,18 @@ export function useGenerationMonitor({
     isSubmitting,
     isPolling,
     isSimulating,
+    isDownloading,
     isGenerating: isSubmitting || isPolling || isSimulating,
+    canDownloadGenerated,
     pollingNotice,
     pollingError,
+    downloadError,
     submitGenerationRequest,
     startPolling,
     retryPolling,
     stopPolling,
     runSimulatedDemo,
+    downloadGeneratedAsset,
     dismissJob,
   }
 }

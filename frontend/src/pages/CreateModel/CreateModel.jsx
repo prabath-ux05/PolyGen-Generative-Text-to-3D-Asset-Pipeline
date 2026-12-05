@@ -7,7 +7,7 @@ import GenerationStatusPanel from '../../components/GenerationStatus/GenerationS
 import { useToast } from '../../context/ToastContext.jsx'
 import { useAssets } from '../../context/AssetContext.jsx'
 import { useGenerationMonitor } from '../../hooks/useGenerationMonitor.js'
-import { resolveModelUrl } from '../../services/generationService.js'
+import { validateAndResolveModelUrl } from '../../services/generationService.js'
 import './CreateModel.css'
 
 const qualityOptions = ['Draft', 'Standard', 'High', 'Ultra']
@@ -25,19 +25,38 @@ function CreateModel() {
   const [format, setFormat]     = useState('GLB')
   const [style, setStyle]       = useState('Realistic')
   const [polyTarget, setPolyTarget] = useState(10000)
+  const [viewerExternalError, setViewerExternalError] = useState(null)
 
   const [activeModelUrl, setActiveModelUrl] = useState(() => {
     if (passedAsset?.name?.toLowerCase().includes('chair')) return '/models/sample-chair.obj'
-    return '/models/sample-crystal.obj'
+    return '/models/sample-polygen.glb'
   })
 
   const handleJobCompleted = useCallback(
     (completedJob) => {
-      const resolvedUrl =
-        completedJob.resolved_model_url ||
-        resolveModelUrl(completedJob.model_url, completedJob.job_id) ||
-        '/models/sample-crystal.obj'
+      if (completedJob?.model_url_error) {
+        setActiveModelUrl('')
+        setViewerExternalError({
+          type: 'invalid',
+          message: completedJob.model_url_error,
+        })
+        return
+      }
 
+      const resolvedUrl =
+        completedJob?.resolved_model_url ||
+        validateAndResolveModelUrl(completedJob?.model_url).url
+
+      if (!resolvedUrl) {
+        setActiveModelUrl('')
+        setViewerExternalError({
+          type: 'invalid',
+          message: 'Completed generation response is missing a valid model_url.',
+        })
+        return
+      }
+
+      setViewerExternalError(null)
       setActiveModelUrl(resolvedUrl)
 
       const promptText = completedJob.prompt || 'Generated Model'
@@ -81,11 +100,15 @@ function CreateModel() {
     currentJob,
     isGenerating,
     isPolling,
+    isDownloading,
+    canDownloadGenerated,
     pollingNotice,
     pollingError,
+    downloadError,
     submitGenerationRequest,
     retryPolling,
     runSimulatedDemo,
+    downloadGeneratedAsset,
     dismissJob,
   } = useGenerationMonitor({
     onCompleted: handleJobCompleted,
@@ -93,6 +116,7 @@ function CreateModel() {
   })
 
   async function handleGenerate(promptText, outputFormat) {
+    setViewerExternalError(null)
     const targetFormat = (outputFormat || format || 'glb').toLowerCase()
     await submitGenerationRequest(promptText, targetFormat)
   }
@@ -126,26 +150,49 @@ function CreateModel() {
             <GenerationStatusPanel
               job={currentJob}
               isPolling={isPolling}
+              isDownloading={isDownloading}
               pollingNotice={pollingNotice}
               pollingError={pollingError}
+              downloadError={downloadError}
               onRetryPolling={retryPolling}
               onDismiss={dismissJob}
               onViewIn3D={(url) => {
-                const resolved = resolveModelUrl(url, currentJob?.job_id)
-                if (resolved) setActiveModelUrl(resolved)
+                const resolved = validateAndResolveModelUrl(url)
+                if (resolved.valid) {
+                  setViewerExternalError(null)
+                  setActiveModelUrl(resolved.url)
+                } else {
+                  setActiveModelUrl('')
+                  setViewerExternalError({ type: 'invalid', message: resolved.error })
+                }
               }}
               onSimulatePipeline={runSimulatedDemo}
               onRetry={() => handleGenerate(currentJob.prompt, currentJob.output_format)}
+              onDownload={canDownloadGenerated ? downloadGeneratedAsset : undefined}
             />
           )}
 
           <div className="create-preview-area" style={{ height: '480px', marginTop: '16px' }}>
             <ModelViewer
               modelUrl={activeModelUrl}
-              textureUrl={passedAsset?.textureInfo?.diffuseUrl || '/textures/crystal-diffuse.png'}
+              externalError={viewerExternalError}
+              textureUrl={
+                currentJob?.status === 'completed' && !currentJob?.is_mock
+                  ? null
+                  : passedAsset?.textureInfo?.diffuseUrl || null
+              }
               generationId={currentJob?.job_id || passedAsset?.generationId || 'studio-model'}
-              assetName={currentJob?.prompt ? (currentJob.prompt.length > 25 ? currentJob.prompt.slice(0, 25) + '…' : currentJob.prompt) : passedAsset?.name || 'Studio Model'}
+              assetName={
+                currentJob?.status === 'completed' && currentJob?.prompt
+                  ? currentJob.prompt.length > 25
+                    ? currentJob.prompt.slice(0, 25) + '…'
+                    : currentJob.prompt
+                  : passedAsset?.name || 'Sample Crystal (Test GLB)'
+              }
               height="480px"
+              canDownload={canDownloadGenerated}
+              isDownloading={isDownloading}
+              onDownload={canDownloadGenerated ? downloadGeneratedAsset : null}
             />
           </div>
         </div>

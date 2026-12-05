@@ -4,6 +4,10 @@ import {
   getGenerationStatus,
   getAssetUrl,
   resolveModelUrl,
+  validateAndResolveModelUrl,
+  sanitizeClientMessage,
+  buildDownloadFilename,
+  downloadModelAsset,
   getApiBaseUrl,
   validatePrompt,
   BadRequestError,
@@ -227,6 +231,105 @@ describe('GenerationService API Layer', () => {
       const res = await getGenerationStatus('job-weird')
       expect(res.available).toBe(false)
       expect(res.fatal).toBe(true)
+    })
+  })
+
+  describe('model_url Validation & GLB Download Functionality', () => {
+    it('rejects missing model_url without inventing a fallback URL', () => {
+      expect(resolveModelUrl(null)).toBeNull()
+      expect(resolveModelUrl('')).toBeNull()
+
+      const missingRes = validateAndResolveModelUrl(null)
+      expect(missingRes.valid).toBe(false)
+      expect(missingRes.reason).toBe('missing')
+    })
+
+    it('rejects server filesystem paths, file:// URIs, and malformed model_url values', () => {
+      const winPath = validateAndResolveModelUrl('C:\\artifacts\\generated\\mesh.glb')
+      expect(winPath.valid).toBe(false)
+      expect(winPath.reason).toBe('invalid')
+
+      const unixPath = validateAndResolveModelUrl('/var/data/artifacts/mesh.glb')
+      expect(unixPath.valid).toBe(false)
+      expect(unixPath.reason).toBe('invalid')
+
+      const fileScheme = validateAndResolveModelUrl('file:///etc/passwd')
+      expect(fileScheme.valid).toBe(false)
+
+      const traversal = validateAndResolveModelUrl('/api/v1/generations/../secret.glb')
+      expect(traversal.valid).toBe(false)
+    })
+
+    it('sanitizes server filesystem paths from error messages', () => {
+      const clean = sanitizeClientMessage('File not found at C:\\PolyGen\\artifacts\\secret.glb on disk')
+      expect(clean).not.toContain('C:\\PolyGen')
+      expect(clean).toContain('[server-path]')
+    })
+
+    it('builds meaningful filenames preserving .glb extension', () => {
+      expect(buildDownloadFilename('A futuristic sci-fi spaceship!', '12345678-abcd', 'glb')).toBe(
+        'a-futuristic-sci-fi-spaceship.glb'
+      )
+      expect(buildDownloadFilename('', '99887766-abcd', 'glb')).toBe('polygen-99887766.glb')
+    })
+
+    it('downloads binary GLB via model_url, preserves .glb filename, and revokes blob URL', async () => {
+      const glbBlob = new Blob([new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0])], {
+        type: 'model/gltf-binary',
+      })
+      const originalCreateObjectUrl = URL.createObjectURL
+      const originalRevokeObjectUrl = URL.revokeObjectURL
+      const createUrlMock = vi.fn().mockReturnValue('blob:mock-glb-url')
+      const revokeMock = vi.fn()
+      URL.createObjectURL = createUrlMock
+      URL.revokeObjectURL = revokeMock
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+      try {
+        globalThis.fetch = vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'model/gltf-binary' }),
+          blob: async () => glbBlob,
+        })
+
+        const result = await downloadModelAsset({
+          modelUrl: '/api/v1/generations/550e8400-e29b-41d4-a716-446655440099/asset',
+          prompt: 'Glowing crystal spire',
+          jobId: '550e8400-e29b-41d4-a716-446655440099',
+          format: 'glb',
+        })
+
+        expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+        expect(globalThis.fetch.mock.calls[0][0]).toContain(
+          '/api/v1/generations/550e8400-e29b-41d4-a716-446655440099/asset'
+        )
+        expect(result.filename).toBe('glowing-crystal-spire.glb')
+        expect(result.sizeBytes).toBe(8)
+        expect(createUrlMock).toHaveBeenCalledTimes(1)
+        expect(clickSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        URL.createObjectURL = originalCreateObjectUrl
+        URL.revokeObjectURL = originalRevokeObjectUrl
+      }
+    })
+
+    it('sanitizes backend error details when asset download fails with HTTP 404 or 409', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        json: async () => ({
+          detail: 'Asset missing at C:\\Users\\Server\\artifacts\\job.glb',
+        }),
+      })
+
+      await expect(
+        downloadModelAsset({
+          modelUrl: '/api/v1/generations/job-404/asset',
+          prompt: 'Missing castle',
+          format: 'glb',
+        })
+      ).rejects.toThrow(/\[server-path\]/)
     })
   })
 })

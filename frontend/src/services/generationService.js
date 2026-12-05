@@ -119,18 +119,202 @@ export function getAssetUrl(jobId) {
 }
 
 /**
- * Resolves a backend-supplied model_url or falls back to the job's /asset endpoint.
+ * Removes any accidental server-side filesystem paths from client-facing error messages.
  */
-export function resolveModelUrl(modelUrl, jobId) {
-  if (modelUrl && typeof modelUrl === 'string') {
-    if (modelUrl.startsWith('http://') || modelUrl.startsWith('https://') || modelUrl.startsWith('/models/')) {
-      return modelUrl
+export function sanitizeClientMessage(message, fallback = 'An unexpected error occurred.') {
+  if (!message || typeof message !== 'string') return fallback
+  const sanitized = message
+    .replace(/file:\/\/[^\s'"]+/gi, '[restricted-path]')
+    .replace(/[A-Za-z]:\\[^\s'"]+/g, '[server-path]')
+    .replace(/\\\\[^\s'"]+/g, '[server-path]')
+    .replace(/\/(?:Users|home|var|tmp|app|srv|opt|etc|root|artifacts)\/[^\s'"]*/gi, '[server-path]')
+    .trim()
+  return sanitized || fallback
+}
+
+/**
+ * Validates and resolves a backend-provided model_url against the configured API base URL.
+ * Never fabricates a URL when model_url is missing and never permits server filesystem paths.
+ */
+export function validateAndResolveModelUrl(modelUrl) {
+  if (!modelUrl || typeof modelUrl !== 'string' || !modelUrl.trim()) {
+    return {
+      valid: false,
+      reason: 'missing',
+      url: null,
+      error: 'Generation completed, but backend did not return a model_url.',
     }
-    const baseUrl = getApiBaseUrl()
-    const normalizedPath = modelUrl.startsWith('/') ? modelUrl : `/${modelUrl}`
-    return `${baseUrl}${normalizedPath}`
   }
-  return jobId ? getAssetUrl(jobId) : null
+
+  const trimmed = modelUrl.trim()
+
+  // Reject filesystem paths, directory traversal, whitespace, or non-HTTP schemes
+  if (
+    /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+    trimmed.startsWith('\\\\') ||
+    /^(file|javascript|vbscript|data):/i.test(trimmed) ||
+    /^\/(users|home|var|tmp|app|srv|opt|etc|root|artifacts)(\/|$)/i.test(trimmed) ||
+    trimmed.includes('..') ||
+    /\s/.test(trimmed)
+  ) {
+    return {
+      valid: false,
+      reason: 'invalid',
+      url: null,
+      error: 'Invalid or unsafe model URL received from backend.',
+    }
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return {
+          valid: false,
+          reason: 'invalid',
+          url: null,
+          error: 'Unsupported URL protocol for 3D model asset.',
+        }
+      }
+      return { valid: true, reason: null, url: parsed.toString(), error: null }
+    } catch {
+      return {
+        valid: false,
+        reason: 'invalid',
+        url: null,
+        error: 'Malformed model_url returned by backend.',
+      }
+    }
+  }
+
+  if (trimmed.startsWith('/models/')) {
+    return { valid: true, reason: null, url: trimmed, error: null }
+  }
+
+  if (trimmed.startsWith('/')) {
+    const baseUrl = getApiBaseUrl()
+    const resolved = `${baseUrl}${trimmed}`
+    try {
+      new URL(resolved)
+      return { valid: true, reason: null, url: resolved, error: null }
+    } catch {
+      return {
+        valid: false,
+        reason: 'invalid',
+        url: null,
+        error: 'Unable to resolve relative model_url against backend base URL.',
+      }
+    }
+  }
+
+  return {
+    valid: false,
+    reason: 'invalid',
+    url: null,
+    error: 'Invalid model_url format: expected an HTTP(S) URL or relative API path.',
+  }
+}
+
+/**
+ * Resolves a backend-supplied model_url without inventing fallback URLs when missing.
+ */
+export function resolveModelUrl(modelUrl) {
+  const result = validateAndResolveModelUrl(modelUrl)
+  return result.valid ? result.url : null
+}
+
+/**
+ * Generates a meaningful, filesystem-safe filename preserving the .glb (or requested) extension.
+ */
+export function buildDownloadFilename(prompt, jobId, format = 'glb') {
+  const normalizedFormat = String(format || 'glb').toLowerCase()
+  const ext = normalizedFormat === 'obj' ? 'obj' : normalizedFormat === 'gltf' ? 'gltf' : 'glb'
+
+  const slug = String(prompt || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 36)
+
+  const shortId = jobId ? String(jobId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) : ''
+  const baseName = slug || (shortId ? `polygen-${shortId}` : 'polygen-model')
+  return `${baseName}.${ext}`
+}
+
+/**
+ * Downloads the generated 3D asset using the backend-provided model_url,
+ * validating the response and preserving the .glb extension.
+ */
+export async function downloadModelAsset({ modelUrl, prompt, jobId, format = 'glb', signal }) {
+  const resolved = validateAndResolveModelUrl(modelUrl)
+  if (!resolved.valid || !resolved.url) {
+    throw new GenerationApiError(
+      resolved.error || 'No valid model_url is available for download.',
+      0
+    )
+  }
+
+  let response
+  try {
+    response = await fetch(resolved.url, {
+      method: 'GET',
+      headers: {
+        Accept: 'model/gltf-binary, application/octet-stream, */*',
+      },
+      signal,
+    })
+  } catch (err) {
+    if (err.name === 'AbortError') throw err
+    throw new NetworkError(err, resolved.url)
+  }
+
+  if (!response.ok) {
+    let detailMsg = `Failed to download 3D asset (HTTP ${response.status}).`
+    try {
+      const errorJson = await response.json()
+      if (errorJson?.detail) {
+        detailMsg = sanitizeClientMessage(errorJson.detail, detailMsg)
+      }
+    } catch {
+      if (response.status === 404) {
+        detailMsg = 'Generated 3D asset was not found on the server (HTTP 404).'
+      } else if (response.status === 409) {
+        detailMsg = 'Generated 3D asset is not ready or failed on the backend (HTTP 409).'
+      }
+    }
+    throw new GenerationApiError(detailMsg, response.status)
+  }
+
+  const blob = await response.blob()
+  if (!blob || blob.size === 0) {
+    throw new GenerationApiError('Downloaded 3D asset file is empty (0 bytes).', response.status)
+  }
+
+  // Ensure downloaded asset is not an unexpected HTML/JSON error payload
+  const contentType = String(response.headers?.get?.('content-type') || blob.type || '').toLowerCase()
+  if (contentType.includes('text/html')) {
+    throw new GenerationApiError('Server returned an unexpected HTML page instead of a GLB asset.', response.status)
+  }
+
+  const filename = buildDownloadFilename(prompt, jobId, format)
+  const objectUrl = URL.createObjectURL(blob)
+
+  try {
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  }
+
+  return {
+    filename,
+    sizeBytes: blob.size,
+    contentType: contentType || 'model/gltf-binary',
+  }
 }
 
 /**
@@ -457,10 +641,7 @@ export function simulateMockGeneration({
       updated_at: now,
       error_message: null,
       is_mock: true,
-      model_url:
-        outputFormat.toLowerCase() === 'obj'
-          ? '/models/sample-crystal.obj'
-          : '/models/sample-crystal.obj',
+      model_url: null,
     }
 
     if (signal?.aborted) {
@@ -483,6 +664,10 @@ export function simulateMockGeneration({
         if (signal?.aborted) return
         jobState.status = GenerationJobStatus.COMPLETED
         jobState.updated_at = new Date().toISOString()
+        jobState.model_url =
+          outputFormat.toLowerCase() === 'obj'
+            ? '/models/sample-crystal.obj'
+            : '/models/sample-polygen.glb'
         if (onStatusChange) onStatusChange({ ...jobState })
         resolve(jobState)
       }, 2000)

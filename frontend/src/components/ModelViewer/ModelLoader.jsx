@@ -2,6 +2,33 @@ import { useState, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import {
+  classifyModelUrl,
+  classifyLoaderError,
+  disposeThreeObject,
+} from './viewerUtils.js'
+
+const LARGE_MODEL_TRIANGLE_THRESHOLD = 150000
+
+function createDefaultClayMaterial(wireframe = false) {
+  return new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xa78bfa),
+    roughness: 0.35,
+    metalness: 0.55,
+    wireframe,
+  })
+}
+
+function setMaterialWireframe(material, wireframe) {
+  if (!material) return
+  if (Array.isArray(material)) {
+    material.forEach((mat) => {
+      if (mat) mat.wireframe = wireframe
+    })
+  } else {
+    material.wireframe = wireframe
+  }
+}
 
 function ModelLoader({
   url,
@@ -16,28 +43,42 @@ function ModelLoader({
   const [model, setModel] = useState(null)
   const groupRef = useRef(null)
   const wireframeRef = useRef(wireframe)
+  const activeModelRef = useRef(null)
   const activeTextureRef = useRef(null)
+  const loaderTypeRef = useRef('gltf')
 
   useEffect(() => {
     wireframeRef.current = wireframe
   }, [wireframe])
 
   useEffect(() => {
+    // Dispose previously mounted model before loading replacement
+    if (activeModelRef.current) {
+      disposeThreeObject(activeModelRef.current)
+      activeModelRef.current = null
+    }
+
     if (!url) {
       setModel(null)
       return
     }
 
-    let isMounted = true
-    let loadedObject = null
+    const classification = classifyModelUrl(url)
+    if (!classification.supported) {
+      setModel(null)
+      if (onError) {
+        onError({
+          type: 'unsupported',
+          message: classification.reason,
+        })
+      }
+      return
+    }
 
-    // Determine loader type by file extension or backend binary GLB asset endpoint
-    const cleanUrl = url.split('?')[0].toLowerCase()
-    const isGLTF =
-      cleanUrl.endsWith('.gltf') ||
-      cleanUrl.endsWith('.glb') ||
-      cleanUrl.endsWith('/asset') ||
-      cleanUrl.endsWith('/download')
+    let isMounted = true
+    let loadedRaw = null
+    const isGLTF = classification.type === 'gltf'
+    loaderTypeRef.current = classification.type
 
     if (onProgress) onProgress(10)
 
@@ -48,21 +89,30 @@ function ModelLoader({
       }
 
       try {
-        const obj = isGLTF ? rawSceneOrObject.scene : rawSceneOrObject
-        loadedObject = obj
+        const obj = isGLTF ? rawSceneOrObject?.scene : rawSceneOrObject
+        if (!obj || typeof obj.traverse !== 'function') {
+          disposeThreeObject(rawSceneOrObject)
+          if (onError) {
+            onError({
+              type: 'invalid',
+              message: 'Invalid GLB file: Scene hierarchy is missing or empty.',
+            })
+          }
+          return
+        }
 
+        loadedRaw = obj
         let totalVertices = 0
         let totalTriangles = 0
         let meshCount = 0
+        let hasEmbeddedMaterials = false
 
-        // Traverse meshes to compute metrics and apply default sleek materials
         obj.traverse((child) => {
           if (child.isMesh) {
             meshCount++
             const geometry = child.geometry
 
             if (geometry) {
-              // Ensure normals exist for proper shading
               if (!geometry.attributes.normal) {
                 geometry.computeVertexNormals()
               }
@@ -79,38 +129,77 @@ function ModelLoader({
               }
             }
 
-            // Create PolyGen PBR material
-            child.material = new THREE.MeshStandardMaterial({
-              color: new THREE.Color(0xa78bfa),
-              roughness: 0.35,
-              metalness: 0.6,
-              wireframe: wireframeRef.current,
-            })
-
-            child.castShadow = true
-            child.receiveShadow = true
+            if (isGLTF && child.material) {
+              hasEmbeddedMaterials = true
+              child.userData.__originalMaterial = child.material
+              setMaterialWireframe(child.material, wireframeRef.current)
+            } else {
+              const clayMat = createDefaultClayMaterial(wireframeRef.current)
+              child.material = clayMat
+              child.userData.__originalMaterial = clayMat
+            }
           }
         })
 
-        // Auto-center and normalize scale
+        // Validate non-empty geometry
+        if (meshCount === 0 || totalVertices === 0) {
+          disposeThreeObject(obj)
+          if (onError) {
+            onError({
+              type: 'invalid',
+              message: `Invalid ${isGLTF ? 'GLB' : 'OBJ'} model: No renderable mesh geometry found.`,
+            })
+          }
+          return
+        }
+
+        const isLargeModel = totalTriangles > LARGE_MODEL_TRIANGLE_THRESHOLD
+        obj.traverse((child) => {
+          if (child.isMesh) {
+            child.castShadow = !isLargeModel
+            child.receiveShadow = !isLargeModel
+          }
+        })
+
+        // Update world matrices before computing accurate bounding box
+        obj.updateMatrixWorld(true)
         const box = new THREE.Box3().setFromObject(obj)
         const size = box.getSize(new THREE.Vector3())
         const center = box.getCenter(new THREE.Vector3())
-
-        // Offset to center
-        obj.position.x = -center.x
-        obj.position.y = -center.y
-        obj.position.z = -center.z
-
-        // Normalize scale to fit nicely in the view (approx 3.2 units)
         const maxDim = Math.max(size.x, size.y, size.z)
+
+        if (!Number.isFinite(maxDim) || maxDim <= 0) {
+          disposeThreeObject(obj)
+          if (onError) {
+            onError({
+              type: 'invalid',
+              message: `Invalid ${isGLTF ? 'GLB' : 'OBJ'} model: Mesh has zero or non-finite bounding dimensions.`,
+            })
+          }
+          return
+        }
+
+        // Center model accurately at world origin [0, 0, 0]
+        obj.position.set(
+          obj.position.x - center.x,
+          obj.position.y - center.y,
+          obj.position.z - center.z
+        )
+
+        // Normalize scale across tiny or massive model dimensions
         const targetDim = 3.2
-        const scaleFactor = maxDim > 0 ? targetDim / maxDim : 1
+        const scaleFactor = targetDim / maxDim
 
         const wrapperGroup = new THREE.Group()
         wrapperGroup.add(obj)
         wrapperGroup.scale.setScalar(scaleFactor)
+        wrapperGroup.updateMatrixWorld(true)
 
+        const normalizedBox = new THREE.Box3().setFromObject(wrapperGroup)
+        const normalizedSize = normalizedBox.getSize(new THREE.Vector3())
+        const boundingSphere = normalizedBox.getBoundingSphere(new THREE.Sphere())
+
+        activeModelRef.current = wrapperGroup
         setModel(wrapperGroup)
 
         if (onProgress) onProgress(100)
@@ -118,33 +207,41 @@ function ModelLoader({
         if (onLoaded) {
           onLoaded({
             url,
-            format: isGLTF ? 'GLTF / GLB' : 'Wavefront OBJ',
+            format: isGLTF ? 'GLB / GLTF' : 'Wavefront OBJ',
             vertices: totalVertices,
             triangles: Math.round(totalTriangles),
             meshCount,
+            isLargeModel,
+            hasEmbeddedMaterials,
             dimensions: {
-              x: (size.x * scaleFactor).toFixed(2),
-              y: (size.y * scaleFactor).toFixed(2),
-              z: (size.z * scaleFactor).toFixed(2),
+              x: normalizedSize.x.toFixed(2),
+              y: normalizedSize.y.toFixed(2),
+              z: normalizedSize.z.toFixed(2),
             },
+            rawDimensions: {
+              x: size.x.toFixed(2),
+              y: size.y.toFixed(2),
+              z: size.z.toFixed(2),
+            },
+            boundingRadius: boundingSphere.radius || 2.0,
+            groundY: normalizedBox.min.y - 0.02,
           })
         }
       } catch (err) {
+        disposeThreeObject(rawSceneOrObject)
         if (onError && isMounted) {
-          onError(err.message || 'Error processing 3D mesh geometry.')
+          onError({
+            type: 'invalid',
+            message: err?.message || 'Error processing 3D mesh geometry.',
+          })
         }
       }
     }
 
     const handleLoadError = (err) => {
       if (!isMounted) return
-      let msg = 'Failed to load model file.'
-      if (err?.target?.status === 404 || (err?.message && err.message.includes('404'))) {
-        msg = `File not found (404): ${url}`
-      } else if (err?.message) {
-        msg = err.message
-      }
-      if (onError) onError(msg)
+      const classified = classifyLoaderError(err, url, classification.type)
+      if (onError) onError(classified)
     }
 
     const handleProgress = (xhr) => {
@@ -155,19 +252,25 @@ function ModelLoader({
       }
     }
 
-    // Execute loader
-    if (isGLTF) {
-      const gltfLoader = new GLTFLoader()
-      gltfLoader.load(url, handleSuccess, handleProgress, handleLoadError)
-    } else {
-      const objLoader = new OBJLoader()
-      objLoader.load(url, handleSuccess, handleProgress, handleLoadError)
+    try {
+      if (isGLTF) {
+        const gltfLoader = new GLTFLoader()
+        gltfLoader.load(url, handleSuccess, handleProgress, handleLoadError)
+      } else {
+        const objLoader = new OBJLoader()
+        objLoader.load(url, handleSuccess, handleProgress, handleLoadError)
+      }
+    } catch (err) {
+      handleLoadError(err)
     }
 
     return () => {
       isMounted = false
-      if (loadedObject) {
-        disposeThreeObject(loadedObject)
+      if (activeModelRef.current) {
+        disposeThreeObject(activeModelRef.current)
+        activeModelRef.current = null
+      } else if (loadedRaw) {
+        disposeThreeObject(loadedRaw)
       }
       if (activeTextureRef.current) {
         activeTextureRef.current.dispose()
@@ -181,24 +284,25 @@ function ModelLoader({
     if (!model) return
     model.traverse((child) => {
       if (child.isMesh && child.material) {
-        child.material.wireframe = wireframe
+        setMaterialWireframe(child.material, wireframe)
       }
     })
   }, [wireframe, model])
 
-  // Handle Texture Loading & Comparison (Task 5)
+  // Handle Texture Toggle & External Texture Loading without destroying GLB embedded PBR materials
   useEffect(() => {
     if (!model) return
 
-    // If untextured mode is requested or no texture is supplied:
-    if (!textureUrl || !showTexture) {
+    const isGLTFModel = loaderTypeRef.current === 'gltf'
+
+    if (!showTexture) {
       model.traverse((child) => {
-        if (child.isMesh && child.material) {
-          child.material.map = null
-          child.material.color = new THREE.Color(0xa78bfa) // Default PolyGen clay/standard material
-          child.material.roughness = 0.35
-          child.material.metalness = 0.6
-          child.material.needsUpdate = true
+        if (child.isMesh) {
+          if (!child.userData.__clayMaterial) {
+            child.userData.__clayMaterial = createDefaultClayMaterial(wireframeRef.current)
+          }
+          child.userData.__clayMaterial.wireframe = wireframeRef.current
+          child.material = child.userData.__clayMaterial
         }
       })
       if (onTextureStatus) {
@@ -210,7 +314,39 @@ function ModelLoader({
       return
     }
 
-    // Attempt to load 2D texture output
+    // If GLB model has embedded PBR materials and no explicit external textureUrl is needed
+    if (isGLTFModel && !textureUrl) {
+      model.traverse((child) => {
+        if (child.isMesh && child.userData.__originalMaterial) {
+          child.material = child.userData.__originalMaterial
+          setMaterialWireframe(child.material, wireframeRef.current)
+        }
+      })
+      if (onTextureStatus) {
+        onTextureStatus({
+          status: 'loaded',
+          message: 'GLB PBR materials active.',
+        })
+      }
+      return
+    }
+
+    if (!textureUrl) {
+      model.traverse((child) => {
+        if (child.isMesh && child.userData.__originalMaterial) {
+          child.material = child.userData.__originalMaterial
+          setMaterialWireframe(child.material, wireframeRef.current)
+        }
+      })
+      if (onTextureStatus) {
+        onTextureStatus({
+          status: 'untextured',
+          message: 'Standard PolyGen material active.',
+        })
+      }
+      return
+    }
+
     if (onTextureStatus) {
       onTextureStatus({
         status: 'loading',
@@ -219,10 +355,15 @@ function ModelLoader({
       })
     }
 
+    let cancelled = false
     const textureLoader = new THREE.TextureLoader()
     textureLoader.load(
       textureUrl,
       (loadedTexture) => {
+        if (cancelled) {
+          loadedTexture.dispose()
+          return
+        }
         if (activeTextureRef.current) {
           activeTextureRef.current.dispose()
         }
@@ -232,12 +373,19 @@ function ModelLoader({
         loadedTexture.wrapT = THREE.RepeatWrapping
 
         model.traverse((child) => {
-          if (child.isMesh && child.material) {
-            child.material.map = loadedTexture
-            child.material.color = new THREE.Color(0xffffff) // White base to show pure texture
-            child.material.roughness = 0.4
-            child.material.metalness = 0.15
-            child.material.needsUpdate = true
+          if (child.isMesh) {
+            if (!child.userData.__texturedMaterial) {
+              child.userData.__texturedMaterial = new THREE.MeshStandardMaterial({
+                color: new THREE.Color(0xffffff),
+                roughness: 0.4,
+                metalness: 0.15,
+                wireframe: wireframeRef.current,
+              })
+            }
+            child.userData.__texturedMaterial.map = loadedTexture
+            child.userData.__texturedMaterial.wireframe = wireframeRef.current
+            child.userData.__texturedMaterial.needsUpdate = true
+            child.material = child.userData.__texturedMaterial
           }
         })
 
@@ -251,15 +399,19 @@ function ModelLoader({
       },
       undefined,
       (err) => {
-        // Texture loading failed (e.g. missing texture file) -> Apply Fallback Material
+        if (cancelled) return
         model.traverse((child) => {
-          if (child.isMesh && child.material) {
-            child.material.map = null
-            // Fallback material: matte slate clay
-            child.material.color = new THREE.Color(0x94a3b8)
-            child.material.roughness = 0.5
-            child.material.metalness = 0.1
-            child.material.needsUpdate = true
+          if (child.isMesh) {
+            if (!child.userData.__fallbackMaterial) {
+              child.userData.__fallbackMaterial = new THREE.MeshStandardMaterial({
+                color: new THREE.Color(0x94a3b8),
+                roughness: 0.5,
+                metalness: 0.1,
+                wireframe: wireframeRef.current,
+              })
+            }
+            child.userData.__fallbackMaterial.wireframe = wireframeRef.current
+            child.material = child.userData.__fallbackMaterial
           }
         })
 
@@ -273,6 +425,10 @@ function ModelLoader({
         }
       }
     )
+
+    return () => {
+      cancelled = true
+    }
   }, [model, textureUrl, showTexture, onTextureStatus])
 
   if (!model) return null
@@ -282,26 +438,6 @@ function ModelLoader({
       <primitive object={model} />
     </group>
   )
-}
-
-function disposeThreeObject(obj) {
-  if (!obj) return
-  obj.traverse((child) => {
-    if (child.geometry) {
-      child.geometry.dispose()
-    }
-    if (child.material) {
-      if (Array.isArray(child.material)) {
-        child.material.forEach((mat) => {
-          if (mat.map) mat.map.dispose()
-          mat.dispose()
-        })
-      } else {
-        if (child.material.map) child.material.map.dispose()
-        child.material.dispose()
-      }
-    }
-  })
 }
 
 export default ModelLoader

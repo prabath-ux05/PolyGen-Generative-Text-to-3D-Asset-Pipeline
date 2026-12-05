@@ -22,6 +22,14 @@ export function ViewerEmptyState({ onSelectSample }) {
             <button
               type="button"
               className="btn btn-primary btn-sm"
+              onClick={() => onSelectSample('/models/sample-polygen.glb', 'Sample GLB')}
+            >
+              <Sparkles size={13} />
+              Load Sample Asset (GLB)
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
               onClick={() => onSelectSample('/models/sample-crystal.obj', 'Crystal')}
             >
               <Sparkles size={13} />
@@ -43,6 +51,24 @@ export function ViewerEmptyState({ onSelectSample }) {
 }
 
 export function ViewerErrorState({ error, onRetry, onFallback }) {
+  const isStructured = error && typeof error === 'object'
+  const errorType = isStructured ? error.type : null
+  const errorMessage = isStructured ? error.message : error
+
+  const badgeLabel =
+    errorType === 'unsupported'
+      ? 'Unsupported Model'
+      : errorType === 'download'
+      ? 'Failed Download'
+      : errorType === 'invalid'
+      ? 'Invalid GLB'
+      : 'Model Load Error'
+
+  const heading =
+    errorType === 'unsupported'
+      ? 'Unsupported 3D model format'
+      : 'Failed to load 3D model'
+
   return (
     <div className="viewer-fallback-overlay viewer-error-overlay" role="alert">
       <div className="viewer-fallback-card viewer-error-card">
@@ -50,11 +76,12 @@ export function ViewerErrorState({ error, onRetry, onFallback }) {
           <AlertTriangle size={34} strokeWidth={1.7} className="viewer-error-icon" />
         </div>
         <div className="viewer-badge-pill badge-pill-error">
-          Model Load Error
+          {badgeLabel}
         </div>
-        <h3 className="viewer-fallback-title">Failed to load 3D model</h3>
+        <h3 className="viewer-fallback-title">{heading}</h3>
         <p className="viewer-fallback-desc">
-          {error || 'Unable to parse the supplied 3D model file. Ensure the file path is accessible and conforms to standard OBJ/GLTF format.'}
+          {errorMessage ||
+            'Unable to parse the supplied 3D model file. Ensure the file path is accessible and conforms to standard GLB/GLTF/OBJ format.'}
         </p>
         <div className="viewer-fallback-actions">
           {onRetry && (

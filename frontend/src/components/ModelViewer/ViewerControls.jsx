@@ -18,7 +18,10 @@ import {
   Copy,
   Check,
   Download,
+  Scan,
+  Loader2,
 } from 'lucide-react'
+import { downloadModelAsset } from '../../services/generationService.js'
 
 function ViewerControls({
   onSetCameraView,
@@ -42,6 +45,8 @@ function ViewerControls({
   generationId,
   assetName,
   onSelectModel,
+  canDownload = true,
+  isDownloading = false,
   onDownload,
 }) {
   const [showInfoPanel, setShowInfoPanel] = useState(false)
@@ -73,9 +78,11 @@ function ViewerControls({
   }, [])
 
   const testModels = [
-    { label: 'Sample Crystal (OBJ)', url: '/models/sample-crystal.obj', format: 'OBJ' },
-    { label: 'Sample Chair (OBJ)', url: '/models/sample-chair.obj', format: 'OBJ' },
-    { label: 'Test Invalid URL (Error Test)', url: '/models/non-existent-model.obj', format: 'OBJ' },
+    { label: 'Sample PolyGen Crystal (GLB Test)', url: '/models/sample-polygen.glb', format: 'GLB' },
+    { label: 'Sample Crystal (OBJ Test)', url: '/models/sample-crystal.obj', format: 'OBJ' },
+    { label: 'Sample Chair (OBJ Test)', url: '/models/sample-chair.obj', format: 'OBJ' },
+    { label: 'Test Missing GLB (Download Error)', url: '/models/non-existent-model.glb', format: 'GLB' },
+    { label: 'Test Unsupported Model (.fbx)', url: '/models/unsupported-test.fbx', format: 'FBX' },
     { label: 'Clear / Empty Viewport', url: '', format: '—' },
   ]
 
@@ -120,23 +127,24 @@ Source: ${modelStats.url || currentModelUrl}`
     setTimeout(() => setCopiedSpecs(false), 2000)
   }
 
-  function handleDownload() {
+  async function handleDownload() {
+    if (!canDownload || isDownloading || !currentModelUrl) return
     if (onDownload) {
       onDownload(currentModelUrl, assetName, modelStats?.format)
       return
     }
-    if (!currentModelUrl) return
-    const a = document.createElement('a')
-    a.href = currentModelUrl
-    const ext = modelStats?.format?.toLowerCase() || currentModelUrl.split('.').pop() || 'glb'
-    const name = (assetName || 'polygen-model')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '-')
-      .replace(/-+/g, '-')
-    a.download = `${name}.${ext}`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
+    const cleanUrl = currentModelUrl.split('?')[0].toLowerCase()
+    const format = cleanUrl.endsWith('.obj') ? 'obj' : cleanUrl.endsWith('.gltf') ? 'gltf' : 'glb'
+    try {
+      await downloadModelAsset({
+        modelUrl: currentModelUrl,
+        prompt: assetName,
+        jobId: generationId,
+        format,
+      })
+    } catch {
+      // Fallback error handling handled by caller toast/state when onDownload is provided
+    }
   }
 
   return (
@@ -220,6 +228,17 @@ Source: ${modelStats.url || currentModelUrl}`
           aria-label="Reset View"
         >
           <RotateCcw size={15} />
+        </button>
+
+        {/* Fit Model to View */}
+        <button
+          type="button"
+          className="viewer-tool-btn"
+          onClick={() => onSetCameraView('fit')}
+          title="Fit Model to View"
+          aria-label="Fit Model to View"
+        >
+          <Scan size={15} />
         </button>
 
         {/* Camera Views Menu (Task 1: Front, Side, Top, Iso, Fit) */}
@@ -415,16 +434,21 @@ Source: ${modelStats.url || currentModelUrl}`
           <Info size={15} />
         </button>
 
-        {/* Download Model Button (Task 1 & 4) */}
-        {currentModelUrl && (
+        {/* Download Model Button (Enabled only after valid completed asset) */}
+        {currentModelUrl && canDownload && (
           <button
             type="button"
             className="viewer-tool-btn"
             onClick={handleDownload}
-            title={`Download Model (${currentModelUrl.split('.').pop()?.toUpperCase() || 'GLB'})`}
+            disabled={isDownloading}
+            title={
+              isDownloading
+                ? 'Downloading 3D asset…'
+                : `Download Model (${currentModelUrl.toLowerCase().endsWith('.obj') ? 'OBJ' : 'GLB'})`
+            }
             aria-label="Download 3D Model"
           >
-            <Download size={15} />
+            {isDownloading ? <Loader2 size={15} className="spin-icon" /> : <Download size={15} />}
           </button>
         )}
 
@@ -466,15 +490,16 @@ Source: ${modelStats.url || currentModelUrl}`
                   <span>{copiedSpecs ? 'Copied!' : 'Copy'}</span>
                 </button>
               )}
-              {currentModelUrl && (
+              {currentModelUrl && canDownload && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs text-accent"
                   onClick={handleDownload}
+                  disabled={isDownloading}
                   title="Download 3D model file"
                 >
-                  <Download size={12} />
-                  <span>Download</span>
+                  {isDownloading ? <Loader2 size={12} className="spin-icon" /> : <Download size={12} />}
+                  <span>{isDownloading ? 'Downloading…' : 'Download'}</span>
                 </button>
               )}
               <button

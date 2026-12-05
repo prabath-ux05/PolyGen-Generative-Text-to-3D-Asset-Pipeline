@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Zap, Info, Download } from 'lucide-react'
+import { ArrowRight, Zap, Info, Download, Loader2 } from 'lucide-react'
 import StatsCard from '../../components/StatsCard/StatsCard.jsx'
 import PromptInput from '../../components/PromptInput/PromptInput.jsx'
 import RecentAssets from '../../components/RecentAssets/RecentAssets.jsx'
@@ -8,21 +8,42 @@ import ModelViewer from '../../components/ModelViewer/ModelViewer.jsx'
 import GenerationStatusPanel from '../../components/GenerationStatus/GenerationStatusPanel.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { useGenerationMonitor } from '../../hooks/useGenerationMonitor.js'
-import { resolveModelUrl } from '../../services/generationService.js'
+import { validateAndResolveModelUrl } from '../../services/generationService.js'
 import { mockStats } from '../../data/mockData.js'
 import './Dashboard.css'
+
+// Test sample GLB used only for initial interactive viewer preview before live generation completes
+const SAMPLE_TEST_GLB_URL = '/models/sample-polygen.glb'
 
 function Dashboard() {
   const navigate = useNavigate()
   const { showToast } = useToast()
-  const [activeModelUrl, setActiveModelUrl] = useState('/models/sample-crystal.obj')
+  const [activeModelUrl, setActiveModelUrl] = useState(SAMPLE_TEST_GLB_URL)
+  const [viewerExternalError, setViewerExternalError] = useState(null)
 
   const handleJobCompleted = useCallback((completedJob) => {
-    const url =
-      completedJob.resolved_model_url ||
-      resolveModelUrl(completedJob.model_url, completedJob.job_id)
-    if (url) {
-      setActiveModelUrl(url)
+    if (completedJob?.model_url_error) {
+      setActiveModelUrl('')
+      setViewerExternalError({
+        type: 'invalid',
+        message: completedJob.model_url_error,
+      })
+      return
+    }
+
+    const resolvedUrl =
+      completedJob?.resolved_model_url ||
+      validateAndResolveModelUrl(completedJob?.model_url).url
+
+    if (resolvedUrl) {
+      setViewerExternalError(null)
+      setActiveModelUrl(resolvedUrl)
+    } else {
+      setActiveModelUrl('')
+      setViewerExternalError({
+        type: 'invalid',
+        message: 'Completed generation response is missing a valid model_url.',
+      })
     }
   }, [])
 
@@ -30,11 +51,15 @@ function Dashboard() {
     currentJob,
     isGenerating,
     isPolling,
+    isDownloading,
+    canDownloadGenerated,
     pollingNotice,
     pollingError,
+    downloadError,
     submitGenerationRequest,
     retryPolling,
     runSimulatedDemo,
+    downloadGeneratedAsset,
     dismissJob,
   } = useGenerationMonitor({
     onCompleted: handleJobCompleted,
@@ -42,13 +67,15 @@ function Dashboard() {
   })
 
   async function handleGenerate(promptText, outputFormat = 'glb') {
+    setViewerExternalError(null)
     await submitGenerationRequest(promptText, outputFormat)
   }
 
   function handleAssetPreview(asset) {
     const url = asset?.name?.toLowerCase().includes('chair')
       ? '/models/sample-chair.obj'
-      : '/models/sample-crystal.obj'
+      : '/models/sample-polygen.glb'
+    setViewerExternalError(null)
     setActiveModelUrl(url)
     showToast({
       title: `Previewing ${asset.name}`,
@@ -57,25 +84,13 @@ function Dashboard() {
     })
   }
 
-  function handleDownloadModel(url = activeModelUrl, name, format) {
-    const resolvedUrl = resolveModelUrl(url, currentJob?.job_id)
-    if (!resolvedUrl) return
-    const ext = format || (resolvedUrl.endsWith('.obj') ? 'obj' : 'glb')
-    const filename = (name || currentJob?.prompt?.slice(0, 24) || 'polygen-model')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '-')
-      .replace(/-+/g, '-')
-    const a = document.createElement('a')
-    a.href = resolvedUrl
-    a.download = `${filename}.${ext}`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    showToast({
-      title: 'Downloading 3D Asset',
-      message: `File saved as ${filename}.${ext}`,
-      type: 'success',
-    })
+  async function handleDownloadModel(url, name, format) {
+    if (!canDownloadGenerated) return
+    await downloadGeneratedAsset(
+      url || currentJob?.resolved_model_url || currentJob?.model_url,
+      name || currentJob?.prompt,
+      format || currentJob?.output_format || 'glb'
+    )
   }
 
   return (
@@ -111,18 +126,26 @@ function Dashboard() {
           <GenerationStatusPanel
             job={currentJob}
             isPolling={isPolling}
+            isDownloading={isDownloading}
             pollingNotice={pollingNotice}
             pollingError={pollingError}
+            downloadError={downloadError}
             onRetryPolling={retryPolling}
             onDismiss={dismissJob}
             onViewIn3D={(url) => {
-              const resolved = resolveModelUrl(url, currentJob?.job_id)
-              if (resolved) setActiveModelUrl(resolved)
+              const resolved = validateAndResolveModelUrl(url)
+              if (resolved.valid) {
+                setViewerExternalError(null)
+                setActiveModelUrl(resolved.url)
+              } else {
+                setActiveModelUrl('')
+                setViewerExternalError({ type: 'invalid', message: resolved.error })
+              }
               document.getElementById('dashboard-viewer-section')?.scrollIntoView({ behavior: 'smooth' })
             }}
             onSimulatePipeline={runSimulatedDemo}
             onRetry={() => handleGenerate(currentJob.prompt, currentJob.output_format)}
-            onDownload={handleDownloadModel}
+            onDownload={canDownloadGenerated ? handleDownloadModel : undefined}
           />
         )}
       </section>
@@ -153,17 +176,20 @@ function Dashboard() {
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {activeModelUrl && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => handleDownloadModel(activeModelUrl, currentJob?.prompt, currentJob?.output_format)}
-                title="Download currently loaded 3D model asset"
-              >
-                <Download size={13} />
-                Download Model
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={!canDownloadGenerated || isDownloading}
+              onClick={() => handleDownloadModel(currentJob?.resolved_model_url, currentJob?.prompt, currentJob?.output_format)}
+              title={
+                canDownloadGenerated
+                  ? 'Download generated GLB asset'
+                  : 'Download becomes available after generation completes'
+              }
+            >
+              {isDownloading ? <Loader2 size={13} className="spin-icon" /> : <Download size={13} />}
+              {isDownloading ? 'Downloading…' : 'Download GLB'}
+            </button>
             <button className="btn btn-secondary btn-sm" onClick={() => navigate('/create')}>
               Open Full Studio
               <ArrowRight size={13} />
@@ -173,10 +199,17 @@ function Dashboard() {
         <div className="dashboard-preview-area" style={{ height: '500px' }}>
           <ModelViewer
             modelUrl={activeModelUrl}
-            generationId={currentJob?.job_id || 'sample-model-preview'}
-            assetName={currentJob?.prompt ? currentJob.prompt.slice(0, 24) : 'Sample Crystal'}
+            externalError={viewerExternalError}
+            generationId={currentJob?.job_id || 'test-sample-glb'}
+            assetName={
+              currentJob?.status === 'completed' && currentJob?.prompt
+                ? currentJob.prompt.slice(0, 24)
+                : 'Sample Crystal (Test GLB)'
+            }
             height="500px"
-            onDownload={handleDownloadModel}
+            canDownload={canDownloadGenerated}
+            isDownloading={isDownloading}
+            onDownload={canDownloadGenerated ? handleDownloadModel : null}
           />
         </div>
       </section>
