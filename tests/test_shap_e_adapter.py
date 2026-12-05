@@ -1,6 +1,7 @@
 """Unit tests for ShapEInferenceAdapter."""
 
 import os
+import sys
 from pathlib import Path
 import numpy as np
 import pytest
@@ -557,14 +558,39 @@ def test_validation_fails_on_nan_vertices():
 # ---------------------------------------------------------------------------
 
 
-def test_missing_shap_e_raises_import_error_on_load():
+def _block_shap_e_imports(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate missing shap_e package even when installed in the runtime."""
+    targets = {
+        name
+        for name in list(sys.modules)
+        if name == "shap_e" or name.startswith("shap_e.")
+    }
+    targets.update(
+        {
+            "shap_e",
+            "shap_e.models",
+            "shap_e.models.download",
+            "shap_e.diffusion",
+            "shap_e.diffusion.gaussian_diffusion",
+            "shap_e.diffusion.sample",
+            "shap_e.util",
+            "shap_e.util.notebooks",
+        }
+    )
+    for mod_name in targets:
+        monkeypatch.setitem(sys.modules, mod_name, None)
+
+
+def test_missing_shap_e_raises_import_error_on_load(monkeypatch):
     """When shap_e is not installed, calling real load_models raises clean ImportError."""
+    _block_shap_e_imports(monkeypatch)
     adapter = ShapEInferenceAdapter(device="cpu")
     with pytest.raises(ImportError, match="Shap-E is not installed"):
         adapter.load_models()
 
 
-def test_missing_shap_e_raises_import_error_on_sample_latents():
+def test_missing_shap_e_raises_import_error_on_sample_latents(monkeypatch):
+    _block_shap_e_imports(monkeypatch)
     adapter = ShapEInferenceAdapter(device="cpu")
     with pytest.raises(ImportError, match="Shap-E is not installed"):
         adapter.sample_latents(
@@ -574,7 +600,8 @@ def test_missing_shap_e_raises_import_error_on_sample_latents():
         )
 
 
-def test_missing_shap_e_raises_import_error_on_decode():
+def test_missing_shap_e_raises_import_error_on_decode(monkeypatch):
+    _block_shap_e_imports(monkeypatch)
     adapter = ShapEInferenceAdapter(device="cpu")
     with pytest.raises(ImportError, match="Shap-E is not installed"):
         adapter.decode_mesh(
