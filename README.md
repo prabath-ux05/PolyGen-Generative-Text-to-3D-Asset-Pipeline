@@ -81,12 +81,15 @@ PolyGen/
 │   ├── texture_applier.py               # Texture application to meshes
 │   └── pipeline.py                      # Integrated asset processing pipeline
 │
-├── mesh_processing/                   # Mesh loading, inspection, UV and export
+├── mesh_processing/                   # Mesh loading, inspection, UV, optimization and export
 │   ├── mesh_loader.py                  # Mesh loading
-│   ├── mesh_inspector.py               # Geometry and quality inspection
-│   ├── uv_mapper.py                    # UV mapping preparation
+│   ├── mesh_inspector.py               # Geometry, topology and quality inspection
+│   ├── mesh_repair.py                  # Mesh normal and winding repair
+│   ├── mesh_optimizer.py               # Mesh cleanup and decimation
+│   ├── uv_mapper.py                    # Planar, spherical and cylindrical UV mapping
 │   ├── uv_validator.py                 # UV validation
-│   └── mesh_exporter.py                # GLB export and verification
+│   ├── mesh_exporter.py                # GLB export and verification
+│   └── benchmark.py                    # Mesh-processing performance benchmarks
 │
 ├── frontend/                           # Web dashboard & 3D viewer
 ├── shared/                              # Shared models, constants, and contracts
@@ -95,7 +98,8 @@ PolyGen/
 │   └── textures/
 │
 ├── docs/                         # Architecture documentation & API specs
-│   └── ai_generation_engine.md   # AI generation engine documentation
+│   ├── ai_generation_engine.md   # AI generation engine documentation
+│   └── texture-mesh-setup.md     # Jay's mesh processing and texture module documentation
 │
 ├── tests/                        # AI generation engine automated tests
 │   ├── test_config.py
@@ -191,28 +195,29 @@ python -m pytest ai_generation/tests -v
 
 Latest verified result for the complete project test suite:
 
-**90 passed**
+**363 passed**
 
 ---
 
 ## 8. Texture Synthesis & Mesh Processing — Jay
 
-The Texture Synthesis & Mesh Processing module handles mesh loading, inspection, UV preparation, texture generation, PBR material application, validation, and textured asset export.
+The Texture Engine & Mesh Processing module handles mesh loading, inspection, repair, optimization, UV mapping and validation, texture generation and processing, PBR material application, and verified GLB export.
 
 ### Features
 
 - Mesh loading for supported 3D formats using Trimesh.
-- Mesh geometry and quality inspection.
-- Mesh validation and geometry reporting.
-- UV coordinate validation.
-- UV mapping preparation for meshes without UV coordinates.
-- Texture validation and processing.
-- Texture caching.
-- PBR material construction and application.
-- Text-driven texture generation through Hugging Face inference.
-- Local procedural fallback texture generation for testing and development.
-- Integrated texture generation and mesh processing workflow.
-- GLB export with reload verification.
+- Mesh geometry, topology, and quality inspection with processing reports and warnings.
+- Mesh repair, including face-winding and normal correction.
+- Mesh cleanup and optimization using face reduction and decimation.
+- Planar, spherical, and cylindrical UV generation.
+- UV validation for coordinate shape, range, finite values, and degenerate faces.
+- Texture validation, resizing, image-mode conversion, thumbnail generation, and caching.
+- PBR material construction and application with a base-color texture and scalar metallic and roughness factors.
+- Text-driven texture generation integration through Hugging Face Inference API using FLUX.1-schnell; hosted inference requires a valid token and available provider credits.
+- Material-aware local procedural texture generation as a fallback for development and testing.
+- Integrated mesh processing, texturing, validation, and GLB export pipeline.
+- GLB export with reload verification, including tests for UV and PBR material preservation.
+- Performance benchmarks for mesh inspection, repair, optimization, UV generation, texture application, and GLB export.
 
 ### Module Structure
 
@@ -220,9 +225,12 @@ The Texture Synthesis & Mesh Processing module handles mesh loading, inspection,
 mesh_processing/
 ├── mesh_loader.py
 ├── mesh_inspector.py
+├── mesh_repair.py
+├── mesh_optimizer.py
 ├── uv_mapper.py
 ├── uv_validator.py
 ├── mesh_exporter.py
+├── benchmark.py
 └── tests/
 
 texture_engine/
@@ -243,16 +251,18 @@ ai_generation/
 
 ### Mesh Processing Workflow
 
-1. Load the input mesh.
-2. Inspect mesh geometry and dimensions.
-3. Analyze mesh quality and structural properties.
-4. Validate existing UV coordinates.
-5. Prepare UV mapping when required.
-6. Validate the resulting UV coordinates.
-7. Apply the texture and PBR material.
-8. Validate the final textured mesh.
-9. Export the processed asset to GLB.
-10. Reload the exported GLB to verify export integrity.
+The integrated pipeline is available through `texture_engine.pipeline`:
+
+1. Validate the input mesh.
+2. Inspect mesh geometry and quality.
+3. Repair a copy of the mesh.
+4. Optionally optimize the repaired mesh using a target face count or reduction percentage.
+5. Validate existing UV coordinates.
+6. Apply the texture and PBR material, generating UV coordinates when needed.
+7. Validate the final UV coordinates.
+8. Export the processed asset to GLB and verify the exported file.
+
+`process_mesh()` accepts an in-memory `trimesh.Trimesh` object. `process_asset()` loads a mesh from a file and then runs the same processing pipeline. The original input mesh is not modified.
 
 ### Texture Generation
 
@@ -277,7 +287,7 @@ The fallback:
 - Saves the generated texture to a specified location.
 - Returns generation details, including output path, dimensions, and generator information.
 
-The procedural fallback is intended for local testing and pipeline verification; it is not AI-generated texture synthesis.
+The procedural fallback is intended for local testing and pipeline verification; it is not AI-generated texture synthesis. It creates material-aware texture patterns locally. Hosted FLUX.1-schnell inference is integrated but has not been reliably demonstrated in the current environment because provider availability and credits can prevent inference.
 
 ### End-to-End Texture Workflow
 
@@ -340,6 +350,10 @@ Use `use_fallback=True` to generate a local procedural texture.
 
 Use `use_fallback=False` to use the Hugging Face AI texture generation provider.
 
+### PBR Material Support and Current Limitations
+
+The current material pipeline applies a base-color texture and supports scalar metallic and roughness factors. Separate normal-map, metallic-map, and roughness-map image inputs are not currently implemented. Hosted AI texture generation also depends on Hugging Face provider availability and account credits; the procedural fallback remains available locally.
+
 ### Output
 
 The integrated pipeline produces a textured GLB asset containing the processed mesh and applied material.
@@ -355,6 +369,27 @@ The output includes processing information such as:
 - Export status.
 - Output file information.
 - Validation warnings, if any.
+
+### Performance Benchmarking
+
+Run the mesh-processing benchmarks from the repository root:
+
+```bash
+python -m mesh_processing.benchmark
+```
+
+The benchmark uses an icosphere with 642 vertices and 1,280 faces and a 512 × 512 texture. The latest recorded run completed all six operations successfully:
+
+| Operation | Execution time (seconds) | Peak Python memory (MB) |
+|---|---:|---:|
+| Mesh inspection | 0.013460 | 0.9579 |
+| Mesh repair | 0.003628 | 0.6744 |
+| Mesh optimization | 0.043761 | 1.8222 |
+| UV generation | 0.120690 | 0.4577 |
+| Texture application | 0.009675 | 0.3207 |
+| GLB export | 0.025645 | 2.0820 |
+
+The total measured execution time was approximately 0.217 seconds. The exported GLB was approximately 93.34 KB. Peak memory is measured with Python `tracemalloc` and does not include all native allocations made by external libraries. The JSON report is saved to `benchmark_results/mesh_benchmark_report.json`.
 
 ### Testing
 
@@ -373,3 +408,5 @@ python -m pytest -q
 ## AI Generation Engine
 
 See [AI Generation Engine documentation](docs/ai_generation_engine.md) for configuration, pipeline modules, benchmarking, and test instructions.
+
+See [Texture Engine and Mesh Processing documentation](docs/texture-mesh-setup.md) for details about Jay's mesh processing, texturing, integrated pipeline, and benchmark implementation.
