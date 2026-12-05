@@ -89,3 +89,6 @@ outputs/*.glb
 # Frontend sample 3D models
 !frontend/public/models/*
 
+# Generated benchmark artifacts
+benchmark_results/benchmark_model.glb
+benchmark_results/benchmark_texture.png
