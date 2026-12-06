@@ -662,6 +662,20 @@
   justify-content: center;
 }
 
+.empty-hero-illustration-wrap {
+  width: 220px;
+  border-radius: var(--radius-lg, 14px);
+  overflow: hidden;
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+}
+
+.empty-hero-illustration {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
 .empty-hero-title {
   font-size: 22px;
   font-weight: 700;

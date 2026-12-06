@@ -41,6 +41,14 @@ function getSharedRenderer() {
   canvas.width = THUMB_WIDTH
   canvas.height = THUMB_HEIGHT
 
+  // Gracefully skip offscreen WebGL initialization when WebGL is unavailable (e.g. jsdom)
+  const hasWebGl =
+    typeof canvas.getContext === 'function' &&
+    Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'))
+  if (!hasWebGl) {
+    return null
+  }
+
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,

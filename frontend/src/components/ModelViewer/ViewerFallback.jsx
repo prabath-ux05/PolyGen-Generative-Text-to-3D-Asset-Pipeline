@@ -1,12 +1,16 @@
 import { Box, AlertTriangle, RefreshCw, Sparkles } from 'lucide-react'
+import { viewerEmptyStageSvg } from '../../assets/visualAssets.js'
 
 export function ViewerEmptyState({ onSelectSample }) {
   return (
     <div className="viewer-fallback-overlay viewer-empty-overlay">
       <div className="viewer-fallback-card">
-        <div className="viewer-fallback-icon-wrap empty-pulse">
-          <Box size={36} strokeWidth={1.5} className="viewer-fallback-icon" />
-          <div className="viewer-orbit-ring" />
+        <div className="viewer-empty-illustration-wrap">
+          <img
+            src={viewerEmptyStageSvg}
+            alt="Interactive 3D viewer empty stage illustration"
+            className="viewer-empty-illustration"
+          />
         </div>
         <div className="viewer-badge-pill">
           <Sparkles size={11} />

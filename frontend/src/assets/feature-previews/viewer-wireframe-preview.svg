@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 225" width="360" height="225" fill="none">
+  <defs>
+    <radialGradient id="vpGlow" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28" />
+      <stop offset="65%" stop-color="#7c5cfc" stop-opacity="0.1" />
+      <stop offset="100%" stop-color="#0b0f19" stop-opacity="1" />
+    </radialGradient>
+  </defs>
+  <rect width="360" height="225" fill="#0b0f19" />
+  <rect width="360" height="225" fill="url(#vpGlow)" />
+  <!-- Perspective grid -->
+  <g stroke="#ffffff" stroke-opacity="0.08" stroke-width="1">
+    <path d="M40 175h280M62 156h236M84 140h192M106 126h148" />
+    <path d="M180 120v64M138 122l-52 62M222 122l52 62M158 121l-22 63M202 121l22 63" />
+  </g>
+  <!-- Orbit gizmo arcs -->
+  <ellipse cx="180" cy="108" rx="74" ry="26" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.4" stroke-dasharray="6 4" />
+  <ellipse cx="180" cy="108" rx="46" ry="70" transform="rotate(-24 180 108)" stroke="#a78bfa" stroke-opacity="0.38" stroke-width="1.4" />
+  <!-- Split wireframe / shaded 3D mesh -->
+  <polygon points="180,46 226,72 226,126 180,152 134,126 134,72" fill="#7c5cfc" fill-opacity="0.18" stroke="#a78bfa" stroke-width="2" stroke-linejoin="round" />
+  <polygon points="180,46 226,72 226,126 180,152" fill="#38bdf8" fill-opacity="0.14" stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round" />
+  <path d="M180 46v54m0 0l46-28m-46 28l-46-28m46 28v52" stroke="#c4b5fd" stroke-width="1.6" />
+  <path d="M134 72l46 14 46-14M134 126l46-26 46 26" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 3" />
+  <!-- Viewport mini pills -->
+  <rect x="18" y="16" width="66" height="18" rx="9" fill="#14192b" stroke="#38bdf8" stroke-opacity="0.45" />
+  <circle cx="30" cy="25" r="3" fill="#38bdf8" />
+  <rect x="38" y="23" width="34" height="4" rx="2" fill="#cbd5e1" fill-opacity="0.7" />
+  <rect x="278" y="16" width="64" height="18" rx="9" fill="#14192b" stroke="#7c5cfc" stroke-opacity="0.45" />
+  <rect x="290" y="23" width="40" height="4" rx="2" fill="#c4b5fd" fill-opacity="0.75" />
+</svg>

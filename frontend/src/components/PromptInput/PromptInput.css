@@ -295,7 +295,10 @@
 }
 
 .prompt-suggestion-chip {
-  padding: 6px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 13px 5px 6px;
   background: var(--bg-elevated, #181c2a);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   border-radius: var(--radius-full, 9999px);
@@ -305,6 +308,16 @@
   cursor: pointer;
   transition: all 0.2s ease;
   white-space: nowrap;
+}
+
+.prompt-suggestion-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0b0f19;
 }
 
 .prompt-suggestion-chip:hover:not(:disabled) {

@@ -24,6 +24,8 @@ import {
   markSessionJobExpiredRecord,
   readSessionJobs,
 } from '../../utils/sessionHistory.js'
+import AssetThumbnail from '../../components/AssetThumbnail/AssetThumbnail.jsx'
+import { historyEmptyStageSvg } from '../../assets/visualAssets.js'
 import './GenerationHistory.css'
 
 const statusColors = {
@@ -234,9 +236,23 @@ function GenerationHistory() {
                       {job.job_id.length > 16 ? `${job.job_id.slice(0, 16)}…` : job.job_id}
                     </td>
                     <td className="history-prompt-cell">
-                      <span title={job.prompt}>
-                        {job.prompt?.length > 55 ? `${job.prompt.slice(0, 55)}…` : job.prompt}
-                      </span>
+                      <div className="history-asset-name">
+                        <AssetThumbnail
+                          asset={{
+                            id: job.job_id,
+                            name: job.prompt || 'Generation',
+                            prompt: job.prompt || '',
+                            status: job.status,
+                            modelUrl: canUseModel
+                              ? job.resolved_model_url || job.model_url
+                              : null,
+                          }}
+                          variant="compact"
+                        />
+                        <span title={job.prompt}>
+                          {job.prompt?.length > 55 ? `${job.prompt.slice(0, 55)}…` : job.prompt}
+                        </span>
+                      </div>
                     </td>
                     <td>
                       <span className={`badge badge-${statusColors[job.status] || 'purple'}`}>
@@ -309,6 +325,11 @@ function GenerationHistory() {
           </table>
         ) : (
           <div className="history-empty-state">
+            <img
+              src={historyEmptyStageSvg}
+              alt="Empty generation history stage"
+              className="history-empty-illustration"
+            />
             <p>
               {normalizedQuery || statusFilter !== 'all'
                 ? 'No session generation jobs match your filters.'

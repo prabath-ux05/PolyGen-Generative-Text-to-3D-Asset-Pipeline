@@ -389,6 +389,21 @@
   position: relative;
 }
 
+.viewer-empty-illustration-wrap {
+  width: 190px;
+  border-radius: var(--radius-md, 10px);
+  overflow: hidden;
+  border: 1px solid rgba(124, 92, 252, 0.28);
+  margin-bottom: 14px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+.viewer-empty-illustration {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
 .viewer-fallback-icon {
   color: var(--accent-primary, #7c5cfc);
 }

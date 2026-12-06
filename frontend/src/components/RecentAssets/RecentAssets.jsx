@@ -27,6 +27,7 @@ import {
   markSessionJobExpiredRecord,
   readSessionJobs,
 } from '../../utils/sessionHistory.js'
+import AssetThumbnail from '../AssetThumbnail/AssetThumbnail.jsx'
 import './RecentAssets.css'
 
 const statusConfig = {
@@ -68,6 +69,14 @@ function SessionJobCard({
     !job.model_url_error &&
     Boolean(job.resolved_model_url || job.model_url)
 
+  const thumbAsset = {
+    id: job.job_id,
+    name: job.prompt || 'Generated 3D Asset',
+    prompt: job.prompt || '',
+    status: job.status,
+    modelUrl: canUseModel ? (job.resolved_model_url || job.model_url) : null,
+  }
+
   return (
     <article
       className={`asset-card card card-hover session-job-card ${
@@ -75,6 +84,8 @@ function SessionJobCard({
       }`}
       data-testid={`session-job-card-${job.job_id}`}
     >
+      <AssetThumbnail asset={thumbAsset} className="recent-card-thumb" />
+
       <div className="asset-info">
         <div className="asset-info-top">
           <div className="session-job-title-group">
@@ -177,17 +188,13 @@ function SampleAssetCard({ asset, onPreview, onViewInfo }) {
 
   return (
     <div className="asset-card card card-hover">
-      <div className="asset-thumb" style={{ '--thumb-color': asset.thumbnailColor }}>
-        <div className="asset-thumb-bg" aria-hidden="true" />
-        <div className="asset-thumb-icon">
-          <div className="asset-3d-shape" aria-hidden="true" />
-        </div>
+      <AssetThumbnail asset={asset} className="recent-card-thumb">
         {asset.status === 'processing' && (
           <div className="asset-thumb-overlay">
             <Loader size={20} className="asset-loading-spinner" />
           </div>
         )}
-      </div>
+      </AssetThumbnail>
 
       <div className="asset-info">
         <div className="asset-info-top">
