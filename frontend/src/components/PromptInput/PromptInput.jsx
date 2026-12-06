@@ -2,6 +2,7 @@ import { useState, useRef } from 'react'
 import { Sparkles, ArrowRight, Lightbulb, X, AlertCircle, Loader2 } from 'lucide-react'
 import { promptSuggestions } from '../../data/mockData.js'
 import { MIN_PROMPT_LENGTH, MAX_PROMPT_LENGTH, OutputFormat } from '../../services/generationService.js'
+import { resolveAssetThumbnailInfo } from '../../utils/assetThumbnails.js'
 import './PromptInput.css'
 
 const MAX_CHARS = MAX_PROMPT_LENGTH
@@ -203,19 +204,34 @@ function PromptInput({ onGenerate, isProcessing = false, defaultFormat = 'glb' }
           Select an example:
         </span>
         <div className="prompt-suggestions-list" role="list">
-          {promptSuggestions.map((suggestion, index) => (
-            <button
-              key={index}
-              type="button"
-              className="prompt-suggestion-chip"
-              onClick={() => handleSuggestionClick(suggestion)}
-              disabled={isProcessing}
-              title={`Use prompt: "${suggestion}"`}
-              role="listitem"
-            >
-              {suggestion}
-            </button>
-          ))}
+          {promptSuggestions.map((suggestion, index) => {
+            const thumb = resolveAssetThumbnailInfo({ prompt: suggestion })
+            return (
+              <button
+                key={index}
+                type="button"
+                className="prompt-suggestion-chip"
+                onClick={() => handleSuggestionClick(suggestion)}
+                disabled={isProcessing}
+                title={`Use prompt: "${suggestion}"`}
+                role="listitem"
+              >
+                <img
+                  src={thumb.imageUrl}
+                  alt=""
+                  className="prompt-suggestion-thumb"
+                  loading="lazy"
+                  aria-hidden="true"
+                  onError={(e) => {
+                    if (e.currentTarget.dataset.fallbackApplied === 'true') return
+                    e.currentTarget.dataset.fallbackApplied = 'true'
+                    e.currentTarget.src = thumb.fallbackDataUri
+                  }}
+                />
+                <span>{suggestion}</span>
+              </button>
+            )
+          })}
         </div>
       </div>
     </div>

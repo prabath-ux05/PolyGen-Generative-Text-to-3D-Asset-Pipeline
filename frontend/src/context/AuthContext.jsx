@@ -1,142 +1,49 @@
 import { createContext, useContext, useState } from 'react'
+import {
+  authenticateLocalAccount,
+  clearActiveSession,
+  readActiveSession,
+  registerLocalAccount,
+  updateStoredUserProfile,
+} from '../utils/authStorage.js'
 
 const AuthContext = createContext(null)
 
-// Default demo user profile (no sensitive credentials)
-const DEFAULT_DEMO_USER = {
-  name: 'Samiksha Patil',
-  email: 'samiksha@polygen.ai',
-  avatar: 'SP',
-  role: 'Frontend Developer',
-  plan: 'Pro Plan',
-}
-
-const DEMO_STORAGE_KEY = 'polygen_demo_session'
-
 export function AuthProvider({ children }) {
-  // Initialize from session metadata if previously remembered, otherwise default demo user
-  const [user, setUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem(DEMO_STORAGE_KEY)
-      if (saved) {
-        const parsed = JSON.parse(saved)
-        // Ensure no passwords exist in storage
-        if (parsed && parsed.email) {
-          delete parsed.password
-          return parsed
-        }
-      }
-    } catch {
-      // Ignore JSON parsing errors
+  // Restore only an explicitly authenticated session; never auto-login a default user.
+  const [user, setUser] = useState(() => readActiveSession())
+  const isAuthenticated = Boolean(user && user.email)
+
+  // FastAPI backend currently exposes 3D generation/system endpoints only (no auth routes).
+  const hasBackendAuth = false
+
+  const login = async ({ email, password, rememberMe = false }) => {
+    const result = await authenticateLocalAccount({ email, password, rememberMe })
+    if (!result.success) {
+      return result
     }
-    return DEFAULT_DEMO_USER
-  })
-
-  const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    return true // Default logged-in state for dashboard exploration
-  })
-
-  // Explicit notice flag: Backend Auth API is not yet available
-  const isDemoMode = true
-
-  const login = async ({ email, rememberMe = false }) => {
-    // Note: No backend auth endpoint exists in FastAPI scaffold yet.
-    // Simulating authentication without storing any passwords.
-    const namePart = email.split('@')[0]
-    const formattedName = namePart
-      .replace(/[._-]/g, ' ')
-      .replace(/\b\w/g, (c) => c.toUpperCase())
-
-    const initials = formattedName
-      .split(' ')
-      .map((w) => w[0])
-      .slice(0, 2)
-      .join('')
-      .toUpperCase() || 'PG'
-
-    const sessionUser = {
-      name: formattedName || 'PolyGen Creator',
-      email: email.trim().toLowerCase(),
-      avatar: initials,
-      role: '3D Artist',
-      plan: 'Pro Plan',
-    }
-
-    setUser(sessionUser)
-    setIsAuthenticated(true)
-
-    if (rememberMe) {
-      try {
-        localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(sessionUser))
-      } catch {
-        // Storage unavailable
-      }
-    } else {
-      try {
-        localStorage.removeItem(DEMO_STORAGE_KEY)
-      } catch {
-        // Storage unavailable
-      }
-    }
-
-    return { success: true, user: sessionUser }
+    setUser(result.user)
+    return { success: true, user: result.user }
   }
 
-  const signup = async ({ fullName, email, rememberMe = false }) => {
-    // Note: No backend auth endpoint exists in FastAPI scaffold yet.
-    // Simulating account registration in Demo Mode.
-    const trimmedName = fullName.trim()
-    const initials = trimmedName
-      .split(' ')
-      .map((w) => w[0])
-      .slice(0, 2)
-      .join('')
-      .toUpperCase() || 'PG'
-
-    const sessionUser = {
-      name: trimmedName,
-      email: email.trim().toLowerCase(),
-      avatar: initials,
-      role: 'Creator',
-      plan: 'Free Trial',
+  const signup = async ({ fullName, email, password, rememberMe = false }) => {
+    const result = await registerLocalAccount({ fullName, email, password, rememberMe })
+    if (!result.success) {
+      return result
     }
-
-    setUser(sessionUser)
-    setIsAuthenticated(true)
-
-    if (rememberMe) {
-      try {
-        localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(sessionUser))
-      } catch {
-        // Storage unavailable
-      }
-    }
-
-    return { success: true, user: sessionUser }
+    setUser(result.user)
+    return { success: true, user: result.user }
   }
 
   const logout = () => {
-    setIsAuthenticated(false)
+    clearActiveSession()
     setUser(null)
-    try {
-      localStorage.removeItem(DEMO_STORAGE_KEY)
-    } catch {
-      // Storage unavailable
-    }
   }
 
   const updateProfile = (data) => {
     setUser((prev) => {
-      const updated = { ...prev, ...data }
-      delete updated.password
-      try {
-        if (localStorage.getItem(DEMO_STORAGE_KEY)) {
-          localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(updated))
-        }
-      } catch {
-        // Storage unavailable
-      }
-      return updated
+      if (!prev) return null
+      return updateStoredUserProfile(prev, data) || prev
     })
   }
 
@@ -145,7 +52,7 @@ export function AuthProvider({ children }) {
       value={{
         user,
         isAuthenticated,
-        isDemoMode,
+        hasBackendAuth,
         login,
         signup,
         logout,

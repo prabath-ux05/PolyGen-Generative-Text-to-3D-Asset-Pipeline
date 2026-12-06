@@ -9,6 +9,7 @@ import { useAssets } from '../../context/AssetContext.jsx'
 import { useGenerationMonitor } from '../../hooks/useGenerationMonitor.js'
 import { validateAndResolveModelUrl } from '../../services/generationService.js'
 import { resolveAssetThumbnailInfo } from '../../utils/assetThumbnails.js'
+import { pipelineStepsSvg } from '../../assets/visualAssets.js'
 import './CreateModel.css'
 
 const qualityOptions = ['Draft', 'Standard', 'High', 'Ultra']
@@ -142,12 +143,40 @@ function CreateModel() {
             </span>
           </div>
 
-          {selectedTemplate && (
-            <div className="create-config-notice">
-              <Info size={12} />
-              <span>Template active: <strong>{selectedTemplate.name}</strong> ({selectedTemplate.category})</span>
-            </div>
-          )}
+          {selectedTemplate && (() => {
+            const tplThumb = resolveAssetThumbnailInfo({
+              name: selectedTemplate.name,
+              prompt: selectedTemplate.description,
+            })
+            return (
+              <div className="create-template-banner card">
+                <img
+                  src={selectedTemplate.thumbnailUrl || tplThumb.imageUrl}
+                  alt={`${selectedTemplate.name} template preview`}
+                  className="create-template-thumb"
+                  onError={(e) => {
+                    if (e.currentTarget.dataset.fallbackApplied === 'true') return
+                    e.currentTarget.dataset.fallbackApplied = 'true'
+                    e.currentTarget.src = tplThumb.fallbackDataUri
+                  }}
+                />
+                <div className="create-template-meta">
+                  <span className="create-template-eyebrow">Active Template · {selectedTemplate.category}</span>
+                  <strong>{selectedTemplate.name}</strong>
+                  <span className="create-template-desc">{selectedTemplate.description}</span>
+                </div>
+              </div>
+            )
+          })()}
+
+          <div className="create-pipeline-banner card">
+            <img
+              src={pipelineStepsSvg}
+              alt="Text prompt to AI mesh synthesis and interactive GLB preview workflow"
+              className="create-pipeline-diagram"
+              loading="lazy"
+            />
+          </div>
 
           <PromptInput onGenerate={handleGenerate} isProcessing={isGenerating} defaultFormat={format} />
 

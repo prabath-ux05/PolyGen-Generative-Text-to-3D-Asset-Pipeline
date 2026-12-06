@@ -10,6 +10,8 @@ import { useToast } from '../../context/ToastContext.jsx'
 import { useGenerationMonitor } from '../../hooks/useGenerationMonitor.js'
 import { validateAndResolveModelUrl } from '../../services/generationService.js'
 import { mockStats } from '../../data/mockData.js'
+import { heroStudioShowcase } from '../../assets/visualAssets.js'
+import { buildFallbackSvgDataUri } from '../../utils/assetThumbnails.js'
 import './Dashboard.css'
 
 // Test sample GLB used only for initial interactive viewer preview before live generation completes
@@ -155,9 +157,24 @@ function Dashboard() {
             textures, and clean topology — in seconds.
           </p>
         </div>
-        <div className="dashboard-hero-visual" aria-hidden="true">
-          <div className="hero-bg-orb hero-orb-1" />
-          <div className="hero-bg-orb hero-orb-2" />
+        <div className="dashboard-hero-visual">
+          <div className="hero-bg-orb hero-orb-1" aria-hidden="true" />
+          <div className="hero-bg-orb hero-orb-2" aria-hidden="true" />
+          <div className="dashboard-hero-showcase card">
+            <img
+              src={heroStudioShowcase}
+              alt="PolyGen wireframe to PBR 3D studio showcase"
+              className="dashboard-hero-showcase-img"
+              onError={(e) => {
+                if (e.currentTarget.dataset.fallbackApplied === 'true') return
+                e.currentTarget.dataset.fallbackApplied = 'true'
+                e.currentTarget.src = buildFallbackSvgDataUri('spaceship', '#7c5cfc')
+              }}
+            />
+            <div className="dashboard-hero-showcase-overlay">
+              <span className="dashboard-hero-showcase-tag">Text → Mesh → PBR GLB</span>
+            </div>
+          </div>
         </div>
       </section>
 

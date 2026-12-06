@@ -26,6 +26,7 @@ import { useAssets } from '../../context/AssetContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import AssetThumbnail from '../../components/AssetThumbnail/AssetThumbnail.jsx'
 import AssetInfoModal from './AssetInfoModal.jsx'
+import { libraryEmptyStageSvg } from '../../assets/visualAssets.js'
 import DeleteConfirmModal from './DeleteConfirmModal.jsx'
 import RenameModal from './RenameModal.jsx'
 import './MyAssets.css'
@@ -393,8 +394,12 @@ function MyAssets() {
       {assets.length === 0 ? (
         /* Empty State: Library has 0 assets (Task 6) */
         <div className="assets-empty-hero card">
-          <div className="empty-hero-icon-wrap">
-            <Box size={44} className="text-accent" />
+          <div className="empty-hero-illustration-wrap">
+            <img
+              src={libraryEmptyStageSvg}
+              alt="Empty 3D asset library illustration"
+              className="empty-hero-illustration"
+            />
           </div>
           <h2 className="empty-hero-title">No assets generated yet.</h2>
           <p className="empty-hero-desc">

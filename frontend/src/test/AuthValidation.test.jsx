@@ -17,13 +17,13 @@ function renderWithProviders(ui) {
 }
 
 describe('Auth Validation - Login Page', () => {
-  it('renders login form elements and demo mode indicator', () => {
+  it('renders login form elements and local authentication notice', () => {
     renderWithProviders(<Login />)
 
     expect(screen.getByPlaceholderText(/name@example\.com/i)).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/enter your password/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /sign in to polygen/i })).toBeInTheDocument()
-    expect(screen.getByText(/demo \/ mock authentication active/i)).toBeInTheDocument()
+    expect(screen.getByText(/local browser account mode/i)).toBeInTheDocument()
   })
 
   it('validates required fields on empty submit', async () => {
@@ -74,8 +74,8 @@ describe('Auth Validation - SignUp Page', () => {
   it('renders sign up form elements', () => {
     renderWithProviders(<SignUp />)
 
-    expect(screen.getByPlaceholderText(/samiksha patil/i)).toBeInTheDocument()
-    expect(screen.getByPlaceholderText(/samiksha@polygen\.ai/i)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/e\.g\. alex rivera/i)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/you@example\.com/i)).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/create a strong password/i)).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/re-enter your password/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /create account/i })).toBeInTheDocument()
@@ -119,14 +119,14 @@ describe('Auth Validation - SignUp Page', () => {
   it('validates password matching on confirm password', async () => {
     const { container } = renderWithProviders(<SignUp />)
 
-    const nameInput = screen.getByPlaceholderText(/samiksha patil/i)
-    const emailInput = screen.getByPlaceholderText(/samiksha@polygen\.ai/i)
+    const nameInput = screen.getByPlaceholderText(/e\.g\. alex rivera/i)
+    const emailInput = screen.getByPlaceholderText(/you@example\.com/i)
     const passInput = screen.getByPlaceholderText(/create a strong password/i)
     const confirmPassInput = screen.getByPlaceholderText(/re-enter your password/i)
     const termsCheckbox = container.querySelector('#signup-terms')
 
-    fireEvent.change(nameInput, { target: { value: 'Samiksha Patil' } })
-    fireEvent.change(emailInput, { target: { value: 'samiksha@polygen.ai' } })
+    fireEvent.change(nameInput, { target: { value: 'Alex Rivera' } })
+    fireEvent.change(emailInput, { target: { value: 'alex@example.com' } })
     fireEvent.change(passInput, { target: { value: 'StrongPass123!' } })
     fireEvent.change(confirmPassInput, { target: { value: 'DifferentPass123!' } })
     fireEvent.click(termsCheckbox)

@@ -145,10 +145,10 @@ export const mockHistory = [
 
 // [MOCK] Templates
 export const mockTemplates = [
-  { id: 'tpl-001', name: 'Game Character', category: 'Characters', description: 'Optimized for real-time game engines with low poly count.', uses: 892 },
-  { id: 'tpl-002', name: 'Architectural Viz', category: 'Architecture', description: 'High detail for architectural visualization projects.', uses: 456 },
-  { id: 'tpl-003', name: 'Product Mockup', category: 'Products', description: 'Clean and commercial product visualization style.', uses: 1204 },
-  { id: 'tpl-004', name: 'VFX Asset', category: 'Visual Effects', description: 'Optimized for visual effects and film production pipelines.', uses: 319 },
-  { id: 'tpl-005', name: 'Nature & Terrain', category: 'Environments', description: 'Procedural terrain and organic nature elements.', uses: 677 },
-  { id: 'tpl-006', name: 'Sci-Fi Prop', category: 'Props', description: 'Hard surface sci-fi props with PBR materials.', uses: 541 },
+  { id: 'tpl-001', name: 'Game Character', category: 'Characters', description: 'Optimized for real-time game engines with low poly count.', uses: 892, thumbnailUrl: '/thumbnails/robot.jpg', fallbackCategory: 'robot' },
+  { id: 'tpl-002', name: 'Architectural Viz', category: 'Architecture', description: 'High detail for architectural visualization projects.', uses: 456, thumbnailUrl: '/thumbnails/castle.jpg', fallbackCategory: 'castle' },
+  { id: 'tpl-003', name: 'Product Mockup', category: 'Products', description: 'Clean and commercial product visualization style.', uses: 1204, thumbnailUrl: '/thumbnails/chair.jpg', fallbackCategory: 'chair' },
+  { id: 'tpl-004', name: 'VFX Asset', category: 'Visual Effects', description: 'Optimized for visual effects and film production pipelines.', uses: 319, thumbnailUrl: '/thumbnails/dragon.jpg', fallbackCategory: 'dragon' },
+  { id: 'tpl-005', name: 'Nature & Terrain', category: 'Environments', description: 'Procedural terrain and organic nature elements.', uses: 677, thumbnailUrl: '/thumbnails/tree.jpg', fallbackCategory: 'tree' },
+  { id: 'tpl-006', name: 'Sci-Fi Prop', category: 'Props', description: 'Hard surface sci-fi props with PBR materials.', uses: 541, thumbnailUrl: '/thumbnails/spaceship.jpg', fallbackCategory: 'spaceship' },
 ]
