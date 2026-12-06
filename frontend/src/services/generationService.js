@@ -1,13 +1,13 @@
 /**
  * PolyGen Generation API Service
  *
- * Implements client-side communication with the FastAPI backend per the Day 1–5
- * backend API contract specification.
+ * Implements client-side communication with the FastAPI backend API contract.
  *
  * Backend endpoints:
- *   - GET  /health               -> Health check
- *   - POST /api/v1/generations   -> Text-to-3D generation request (returns HTTP 503 until engine integrated)
- *   - GET  /api/v1/generations/{id} -> (Planned Day 6+ status endpoint)
+ *   - GET  /health                         -> Health check
+ *   - POST /api/v1/generations             -> Submit Text-to-3D generation job (202 Accepted)
+ *   - GET  /api/v1/generations/{job_id}    -> Retrieve generation job lifecycle status
+ *   - GET  /api/v1/generations/{job_id}/asset -> Stream binary 3D GLB asset
  */
 
 export const MIN_PROMPT_LENGTH = 1
@@ -25,6 +25,24 @@ export const GenerationJobStatus = Object.freeze({
   FAILED: 'failed',
 })
 
+export const ACTIVE_JOB_STATUSES = Object.freeze([
+  GenerationJobStatus.PENDING,
+  GenerationJobStatus.PROCESSING,
+])
+
+export const TERMINAL_JOB_STATUSES = Object.freeze([
+  GenerationJobStatus.COMPLETED,
+  GenerationJobStatus.FAILED,
+])
+
+export function isJobActive(status) {
+  return ACTIVE_JOB_STATUSES.includes(String(status || '').toLowerCase())
+}
+
+export function isJobTerminal(status) {
+  return TERMINAL_JOB_STATUSES.includes(String(status || '').toLowerCase())
+}
+
 // Custom Error Classes
 export class GenerationApiError extends Error {
   constructor(message, status = 0, detail = null) {
@@ -32,6 +50,18 @@ export class GenerationApiError extends Error {
     this.name = 'GenerationApiError'
     this.status = status
     this.detail = detail
+  }
+}
+
+export class BadRequestError extends GenerationApiError {
+  constructor(detail = 'Bad request (HTTP 400).', status = 400) {
+    const message = Array.isArray(detail)
+      ? detail.map((e) => e.msg || e.message).join('; ')
+      : typeof detail === 'string'
+      ? detail
+      : 'Invalid generation request parameters.'
+    super(message, status, detail)
+    this.name = 'BadRequestError'
   }
 }
 
@@ -62,15 +92,229 @@ export class NetworkError extends GenerationApiError {
   }
 }
 
+export class JobNotFoundError extends GenerationApiError {
+  constructor(detail = 'Generation job not found on backend (HTTP 404).', status = 404) {
+    super(detail, status, detail)
+    this.name = 'JobNotFoundError'
+  }
+}
+
 /**
- * Resolves the API base URL from Vite environment variables or defaults to relative proxy URL.
+ * Resolves the API base URL from Vite environment variables or defaults to http://localhost:8000.
  */
 export function getApiBaseUrl() {
   const envUrl = import.meta.env.VITE_API_BASE_URL
   if (envUrl && typeof envUrl === 'string') {
     return envUrl.replace(/\/$/, '')
   }
-  return '' // Uses Vite dev proxy '/api' configured in vite.config.js
+  return 'http://localhost:8000'
+}
+
+/**
+ * Resolves the binary model asset download/stream URL for a given job ID.
+ */
+export function getAssetUrl(jobId) {
+  const baseUrl = getApiBaseUrl()
+  return `${baseUrl}/api/v1/generations/${jobId}/asset`
+}
+
+/**
+ * Removes any accidental server-side filesystem paths from client-facing error messages.
+ */
+export function sanitizeClientMessage(message, fallback = 'An unexpected error occurred.') {
+  if (!message || typeof message !== 'string') return fallback
+  const sanitized = message
+    .replace(/file:\/\/[^\s'"]+/gi, '[restricted-path]')
+    .replace(/[A-Za-z]:\\[^\s'"]+/g, '[server-path]')
+    .replace(/\\\\[^\s'"]+/g, '[server-path]')
+    .replace(/\/(?:Users|home|var|tmp|app|srv|opt|etc|root|artifacts)\/[^\s'"]*/gi, '[server-path]')
+    .trim()
+  return sanitized || fallback
+}
+
+/**
+ * Validates and resolves a backend-provided model_url against the configured API base URL.
+ * Never fabricates a URL when model_url is missing and never permits server filesystem paths.
+ */
+export function validateAndResolveModelUrl(modelUrl) {
+  if (!modelUrl || typeof modelUrl !== 'string' || !modelUrl.trim()) {
+    return {
+      valid: false,
+      reason: 'missing',
+      url: null,
+      error: 'Generation completed, but backend did not return a model_url.',
+    }
+  }
+
+  const trimmed = modelUrl.trim()
+
+  // Reject filesystem paths, directory traversal, whitespace, or non-HTTP schemes
+  if (
+    /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+    trimmed.startsWith('\\\\') ||
+    /^(file|javascript|vbscript|data):/i.test(trimmed) ||
+    /^\/(users|home|var|tmp|app|srv|opt|etc|root|artifacts)(\/|$)/i.test(trimmed) ||
+    trimmed.includes('..') ||
+    /\s/.test(trimmed)
+  ) {
+    return {
+      valid: false,
+      reason: 'invalid',
+      url: null,
+      error: 'Invalid or unsafe model URL received from backend.',
+    }
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return {
+          valid: false,
+          reason: 'invalid',
+          url: null,
+          error: 'Unsupported URL protocol for 3D model asset.',
+        }
+      }
+      return { valid: true, reason: null, url: parsed.toString(), error: null }
+    } catch {
+      return {
+        valid: false,
+        reason: 'invalid',
+        url: null,
+        error: 'Malformed model_url returned by backend.',
+      }
+    }
+  }
+
+  if (trimmed.startsWith('/models/')) {
+    return { valid: true, reason: null, url: trimmed, error: null }
+  }
+
+  if (trimmed.startsWith('/')) {
+    const baseUrl = getApiBaseUrl()
+    const resolved = `${baseUrl}${trimmed}`
+    try {
+      new URL(resolved)
+      return { valid: true, reason: null, url: resolved, error: null }
+    } catch {
+      return {
+        valid: false,
+        reason: 'invalid',
+        url: null,
+        error: 'Unable to resolve relative model_url against backend base URL.',
+      }
+    }
+  }
+
+  return {
+    valid: false,
+    reason: 'invalid',
+    url: null,
+    error: 'Invalid model_url format: expected an HTTP(S) URL or relative API path.',
+  }
+}
+
+/**
+ * Resolves a backend-supplied model_url without inventing fallback URLs when missing.
+ */
+export function resolveModelUrl(modelUrl) {
+  const result = validateAndResolveModelUrl(modelUrl)
+  return result.valid ? result.url : null
+}
+
+/**
+ * Generates a meaningful, filesystem-safe filename preserving the .glb (or requested) extension.
+ */
+export function buildDownloadFilename(prompt, jobId, format = 'glb') {
+  const normalizedFormat = String(format || 'glb').toLowerCase()
+  const ext = normalizedFormat === 'obj' ? 'obj' : normalizedFormat === 'gltf' ? 'gltf' : 'glb'
+
+  const slug = String(prompt || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 36)
+
+  const shortId = jobId ? String(jobId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) : ''
+  const baseName = slug || (shortId ? `polygen-${shortId}` : 'polygen-model')
+  return `${baseName}.${ext}`
+}
+
+/**
+ * Downloads the generated 3D asset using the backend-provided model_url,
+ * validating the response and preserving the .glb extension.
+ */
+export async function downloadModelAsset({ modelUrl, prompt, jobId, format = 'glb', signal }) {
+  const resolved = validateAndResolveModelUrl(modelUrl)
+  if (!resolved.valid || !resolved.url) {
+    throw new GenerationApiError(
+      resolved.error || 'No valid model_url is available for download.',
+      0
+    )
+  }
+
+  let response
+  try {
+    response = await fetch(resolved.url, {
+      method: 'GET',
+      headers: {
+        Accept: 'model/gltf-binary, application/octet-stream, */*',
+      },
+      signal,
+    })
+  } catch (err) {
+    if (err.name === 'AbortError') throw err
+    throw new NetworkError(err, resolved.url)
+  }
+
+  if (!response.ok) {
+    let detailMsg = `Failed to download 3D asset (HTTP ${response.status}).`
+    try {
+      const errorJson = await response.json()
+      if (errorJson?.detail) {
+        detailMsg = sanitizeClientMessage(errorJson.detail, detailMsg)
+      }
+    } catch {
+      if (response.status === 404) {
+        detailMsg = 'Generated 3D asset was not found on the server (HTTP 404).'
+      } else if (response.status === 409) {
+        detailMsg = 'Generated 3D asset is not ready or failed on the backend (HTTP 409).'
+      }
+    }
+    throw new GenerationApiError(detailMsg, response.status)
+  }
+
+  const blob = await response.blob()
+  if (!blob || blob.size === 0) {
+    throw new GenerationApiError('Downloaded 3D asset file is empty (0 bytes).', response.status)
+  }
+
+  // Ensure downloaded asset is not an unexpected HTML/JSON error payload
+  const contentType = String(response.headers?.get?.('content-type') || blob.type || '').toLowerCase()
+  if (contentType.includes('text/html')) {
+    throw new GenerationApiError('Server returned an unexpected HTML page instead of a GLB asset.', response.status)
+  }
+
+  const filename = buildDownloadFilename(prompt, jobId, format)
+  const objectUrl = URL.createObjectURL(blob)
+
+  try {
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  }
+
+  return {
+    filename,
+    sizeBytes: blob.size,
+    contentType: contentType || 'model/gltf-binary',
+  }
 }
 
 /**
@@ -186,6 +430,17 @@ export async function submitGeneration({ prompt, outputFormat = OutputFormat.GLB
   }
 
   // Handle Response Status Codes
+  if (response.status === 400) {
+    let errorDetail = 'Bad request (HTTP 400)'
+    try {
+      const errorJson = await response.json()
+      if (errorJson?.detail) errorDetail = errorJson.detail
+    } catch {
+      // Use default
+    }
+    throw new BadRequestError(errorDetail, 400)
+  }
+
   if (response.status === 503) {
     let detailMsg = 'Text-to-3D generation engine is not yet integrated.'
     try {
@@ -229,13 +484,27 @@ export async function submitGeneration({ prompt, outputFormat = OutputFormat.GLB
 }
 
 /**
- * Retrieves the status of an ongoing generation job.
- * Note: Status endpoint (GET /api/v1/generations/{id}) is scheduled for future backend Day 6+.
+ * Retrieves the lifecycle status of a generation job from GET /api/v1/generations/{job_id}.
+ *
+ * Returns a structured result object so polling callers can distinguish:
+ * - { available: true, data } -> Valid job payload (pending, processing, completed, failed)
+ * - { available: false, notFound: true, status: 404, message } -> Job missing (e.g. backend restart)
+ * - { available: false, fatal: true, status: 422, message } -> Invalid job ID
+ * - { available: false, transient: true, status, message } -> Temporary network or 5xx error
  */
 export async function getGenerationStatus(jobId, options = {}) {
+  if (!jobId) {
+    return {
+      available: false,
+      fatal: true,
+      status: 400,
+      message: 'Generation job ID is required to check status.',
+    }
+  }
+
   const { signal } = options
   const baseUrl = getApiBaseUrl()
-  const targetUrl = `${baseUrl}/api/v1/generations/${jobId}`
+  const targetUrl = `${baseUrl}/api/v1/generations/${encodeURIComponent(jobId)}`
 
   try {
     const response = await fetch(targetUrl, {
@@ -244,26 +513,94 @@ export async function getGenerationStatus(jobId, options = {}) {
       signal,
     })
 
-    if (response.status === 404 || response.status === 501 || response.status === 503) {
+    if (response.status === 404) {
+      let detailMsg = ''
+      try {
+        const errorJson = await response.json()
+        if (errorJson?.detail) detailMsg = errorJson.detail
+      } catch {
+        // Response body may be empty in mocked tests or proxies
+      }
       return {
         available: false,
+        notFound: true,
+        status: 404,
+        message:
+          detailMsg ||
+          `Generation job '${jobId}' was not found on the server. The backend may have restarted and cleared in-memory job storage.`,
+      }
+    }
+
+    if (response.status === 422 || response.status === 400) {
+      let detailMsg = `Invalid generation job ID (HTTP ${response.status}).`
+      try {
+        const errorJson = await response.json()
+        if (typeof errorJson?.detail === 'string') {
+          detailMsg = errorJson.detail
+        } else if (Array.isArray(errorJson?.detail)) {
+          detailMsg = errorJson.detail.map((e) => e.msg || e.message).join('; ')
+        }
+      } catch {
+        // Ignore parse error
+      }
+      return {
+        available: false,
+        fatal: true,
         status: response.status,
-        message: 'Generation status endpoint is not yet mounted on backend.',
+        message: detailMsg,
+      }
+    }
+
+    if (response.status >= 500) {
+      let detailMsg = `Backend temporarily unavailable (HTTP ${response.status}).`
+      try {
+        const errorJson = await response.json()
+        if (errorJson?.detail) detailMsg = errorJson.detail
+      } catch {
+        // Use default
+      }
+      return {
+        available: false,
+        transient: true,
+        status: response.status,
+        message: detailMsg,
       }
     }
 
     if (!response.ok) {
-      throw new GenerationApiError(`Failed to fetch job status (HTTP ${response.status})`, response.status)
+      return {
+        available: false,
+        transient: true,
+        status: response.status,
+        message: `Unexpected status response (HTTP ${response.status}).`,
+      }
     }
 
-    const data = await response.json()
-    return { available: true, data }
+    const rawData = await response.json()
+    const normalizedStatus = String(rawData?.status || '').trim().toLowerCase()
+    const supportedStatuses = Object.values(GenerationJobStatus)
+    if (!supportedStatuses.includes(normalizedStatus)) {
+      return {
+        available: false,
+        fatal: true,
+        status: response.status,
+        message: `Unsupported job status '${rawData?.status}' received from backend.`,
+      }
+    }
+
+    const normalizedData = {
+      ...rawData,
+      status: normalizedStatus,
+    }
+    return { available: true, data: normalizedData }
   } catch (err) {
     if (err.name === 'AbortError') throw err
     return {
       available: false,
+      transient: true,
+      status: 0,
       error: err.message,
-      message: 'Status endpoint unreachable.',
+      message: 'Temporary network failure while checking generation status. Ensure the FastAPI server is reachable.',
     }
   }
 }
@@ -304,10 +641,7 @@ export function simulateMockGeneration({
       updated_at: now,
       error_message: null,
       is_mock: true,
-      model_url:
-        outputFormat.toLowerCase() === 'obj'
-          ? '/models/sample-crystal.obj'
-          : '/models/sample-crystal.obj',
+      model_url: null,
     }
 
     if (signal?.aborted) {
@@ -330,6 +664,10 @@ export function simulateMockGeneration({
         if (signal?.aborted) return
         jobState.status = GenerationJobStatus.COMPLETED
         jobState.updated_at = new Date().toISOString()
+        jobState.model_url =
+          outputFormat.toLowerCase() === 'obj'
+            ? '/models/sample-crystal.obj'
+            : '/models/sample-polygen.glb'
         if (onStatusChange) onStatusChange({ ...jobState })
         resolve(jobState)
       }, 2000)

@@ -19,6 +19,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import ModelViewer from '../../components/ModelViewer/ModelViewer.jsx'
+import AssetThumbnail from '../../components/AssetThumbnail/AssetThumbnail.jsx'
 import './MyAssets.css'
 
 const statusConfig = {
@@ -63,9 +64,7 @@ function AssetInfoModal({
         {/* Modal Header */}
         <div className="asset-modal-header">
           <div className="asset-modal-title-group">
-            <div className="asset-modal-icon-badge" style={{ background: `${asset.thumbnailColor}22` }}>
-              <Box size={20} style={{ color: asset.thumbnailColor }} />
-            </div>
+            <AssetThumbnail asset={asset} variant="compact" className="asset-modal-header-thumb" />
             <div>
               <div className="asset-modal-title-row">
                 <h2 className="asset-modal-title">{asset.name}</h2>

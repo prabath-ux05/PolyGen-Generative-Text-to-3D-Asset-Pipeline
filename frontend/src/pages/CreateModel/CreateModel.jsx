@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Wand2, Settings2, Sliders, Info } from 'lucide-react'
 import PromptInput from '../../components/PromptInput/PromptInput.jsx'
@@ -6,13 +6,9 @@ import ModelViewer from '../../components/ModelViewer/ModelViewer.jsx'
 import GenerationStatusPanel from '../../components/GenerationStatus/GenerationStatusPanel.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { useAssets } from '../../context/AssetContext.jsx'
-import {
-  submitGeneration,
-  simulateMockGeneration,
-  ServiceUnavailableError,
-  ValidationError,
-  NetworkError,
-} from '../../services/generationService.js'
+import { useGenerationMonitor } from '../../hooks/useGenerationMonitor.js'
+import { validateAndResolveModelUrl } from '../../services/generationService.js'
+import { resolveAssetThumbnailInfo } from '../../utils/assetThumbnails.js'
 import './CreateModel.css'
 
 const qualityOptions = ['Draft', 'Standard', 'High', 'Ultra']
@@ -27,207 +23,107 @@ function CreateModel() {
   const passedAsset = location.state?.asset || null
 
   const [quality, setQuality]   = useState('Standard')
-  const [format, setFormat]     = useState('OBJ')
+  const [format, setFormat]     = useState('GLB')
   const [style, setStyle]       = useState('Realistic')
   const [polyTarget, setPolyTarget] = useState(10000)
-  const [isGenerating, setIsGenerating] = useState(false)
-  const [currentJob, setCurrentJob] = useState(null)
-  const abortControllerRef = useRef(null)
+  const [viewerExternalError, setViewerExternalError] = useState(null)
 
   const [activeModelUrl, setActiveModelUrl] = useState(() => {
+    if (passedAsset?.resolved_model_url) return passedAsset.resolved_model_url
+    if (passedAsset?.modelUrl) return passedAsset.modelUrl
     if (passedAsset?.name?.toLowerCase().includes('chair')) return '/models/sample-chair.obj'
-    return '/models/sample-crystal.obj'
+    return '/models/sample-polygen.glb'
   })
 
-  useEffect(() => {
-    return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort()
+  const handleJobCompleted = useCallback(
+    (completedJob) => {
+      if (completedJob?.model_url_error) {
+        setActiveModelUrl('')
+        setViewerExternalError({
+          type: 'invalid',
+          message: completedJob.model_url_error,
+        })
+        return
       }
-    }
-  }, [])
+
+      const resolvedUrl =
+        completedJob?.resolved_model_url ||
+        validateAndResolveModelUrl(completedJob?.model_url).url
+
+      if (!resolvedUrl) {
+        setActiveModelUrl('')
+        setViewerExternalError({
+          type: 'invalid',
+          message: 'Completed generation response is missing a valid model_url.',
+        })
+        return
+      }
+
+      setViewerExternalError(null)
+      setActiveModelUrl(resolvedUrl)
+
+      const promptText = completedJob.prompt || 'Generated Model'
+      const thumbMeta = resolveAssetThumbnailInfo({ name: promptText, prompt: promptText })
+      const assetEntry = {
+        id: 'asset-' + Date.now(),
+        generationId: completedJob.job_id,
+        name: (promptText.length > 25 ? promptText.slice(0, 25) + '…' : promptText) + ' Model',
+        prompt: promptText,
+        status: 'completed',
+        createdAt: completedJob.created_at || new Date().toISOString(),
+        format: (completedJob.output_format || 'glb').toUpperCase(),
+        modelUrl: resolvedUrl,
+        thumbnailColor: thumbMeta.accentColor,
+        thumbnailUrl: thumbMeta.hasStaticImage ? thumbMeta.imageUrl : undefined,
+      }
+
+      if (completedJob.is_mock) {
+        assetEntry.meshMetadata = {
+          vertices: 12400,
+          faces: 21800,
+          dimensions: { x: '3.20m', y: '3.20m', z: '3.20m' },
+          polygonTarget: polyTarget,
+          submeshes: 1,
+          topology: 'Watertight Manifold',
+        }
+        assetEntry.textureInfo = {
+          hasTexture: true,
+          textureStatus: 'applied',
+          diffuseUrl: '/textures/crystal-diffuse.png',
+          resolution: '2048 × 2048',
+          textureMapType: 'Diffuse (Albedo PBR)',
+          format: 'PNG',
+        }
+      }
+
+      addAsset(assetEntry)
+    },
+    [addAsset, polyTarget]
+  )
+
+  const {
+    currentJob,
+    isGenerating,
+    isPolling,
+    isDownloading,
+    canDownloadGenerated,
+    pollingNotice,
+    pollingError,
+    downloadError,
+    submitGenerationRequest,
+    retryPolling,
+    runSimulatedDemo,
+    downloadGeneratedAsset,
+    dismissJob,
+  } = useGenerationMonitor({
+    onCompleted: handleJobCompleted,
+    onToast: showToast,
+  })
 
   async function handleGenerate(promptText, outputFormat) {
+    setViewerExternalError(null)
     const targetFormat = (outputFormat || format || 'glb').toLowerCase()
-    setIsGenerating(true)
-
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort()
-    }
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-
-    const initialJob = {
-      job_id: null,
-      prompt: promptText,
-      output_format: targetFormat,
-      status: 'submitted',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      error_message: null,
-      is_mock: false,
-    }
-    setCurrentJob(initialJob)
-
-    showToast({
-      title: 'Submitting Generation Task',
-      message: `POST /api/v1/generations (${targetFormat.toUpperCase()})`,
-      type: 'info',
-    })
-
-    try {
-      const response = await submitGeneration({
-        prompt: promptText,
-        outputFormat: targetFormat,
-        signal: controller.signal,
-      })
-
-      setIsGenerating(false)
-      const jobResponse = {
-        job_id: response.job_id || 'live-job-' + Date.now(),
-        prompt: response.prompt || promptText,
-        output_format: response.output_format || targetFormat,
-        status: response.status || 'pending',
-        created_at: response.created_at || new Date().toISOString(),
-        updated_at: response.updated_at || new Date().toISOString(),
-        error_message: response.error_message || null,
-        is_mock: false,
-      }
-      setCurrentJob(jobResponse)
-      showToast({
-        title: 'Backend Job Dispatched',
-        message: `Task ID: ${jobResponse.job_id}`,
-        type: 'success',
-      })
-    } catch (err) {
-      setIsGenerating(false)
-      if (err.name === 'AbortError') return
-
-      if (err instanceof ServiceUnavailableError || err.status === 503) {
-        setCurrentJob({
-          job_id: 'FastAPI (HTTP 503)',
-          prompt: promptText,
-          output_format: targetFormat,
-          status: 'unavailable',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message,
-          is_mock: false,
-        })
-        showToast({
-          title: 'Backend Engine Notice (503)',
-          message: 'Text-to-3D generation engine is not yet integrated.',
-          type: 'warning',
-          duration: 6000,
-        })
-      } else if (err instanceof ValidationError) {
-        setCurrentJob({
-          job_id: 'Validation Error (HTTP 422)',
-          prompt: promptText,
-          output_format: targetFormat,
-          status: 'failed',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message,
-          is_mock: false,
-        })
-        showToast({
-          title: 'Request Validation Error',
-          message: err.message,
-          type: 'error',
-        })
-      } else if (err instanceof NetworkError) {
-        setCurrentJob({
-          job_id: 'Network Error',
-          prompt: promptText,
-          output_format: targetFormat,
-          status: 'failed',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message,
-          is_mock: false,
-        })
-        showToast({
-          title: 'Backend Offline',
-          message: 'Unable to connect to FastAPI at http://127.0.0.1:8000.',
-          type: 'error',
-          duration: 6000,
-        })
-      } else {
-        setCurrentJob({
-          job_id: 'Error',
-          prompt: promptText,
-          output_format: targetFormat,
-          status: 'failed',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          error_message: err.message || 'Error communicating with backend.',
-          is_mock: false,
-        })
-        showToast({
-          title: 'Generation Error',
-          message: err.message || 'An error occurred.',
-          type: 'error',
-        })
-      }
-    }
-  }
-
-  function handleSimulateDemo() {
-    if (!currentJob?.prompt) return
-    setIsGenerating(true)
-    showToast({
-      title: 'Starting Pipeline Simulation',
-      message: 'Running mock generation lifecycle (pending → processing → completed)…',
-      type: 'info',
-    })
-
-    simulateMockGeneration({
-      prompt: currentJob.prompt,
-      outputFormat: currentJob.output_format || 'glb',
-      onStatusChange: (updatedJob) => {
-        setCurrentJob(updatedJob)
-        if (updatedJob.status === 'completed') {
-          setIsGenerating(false)
-          setActiveModelUrl(updatedJob.model_url)
-          addAsset({
-            id: 'asset-' + Date.now(),
-            generationId: updatedJob.job_id,
-            name: (updatedJob.prompt.length > 25 ? updatedJob.prompt.slice(0, 25) + '…' : updatedJob.prompt) + ' Model',
-            prompt: updatedJob.prompt,
-            status: 'completed',
-            createdAt: new Date().toISOString(),
-            format: (updatedJob.output_format || 'glb').toUpperCase(),
-            modelUrl: updatedJob.model_url || '/models/sample-crystal.obj',
-            thumbnailColor: '#7c5cfc',
-            meshMetadata: {
-              vertices: 12400,
-              faces: 21800,
-              dimensions: { x: '3.20m', y: '3.20m', z: '3.20m' },
-              polygonTarget: polyTarget,
-              submeshes: 1,
-              topology: 'Watertight Manifold',
-            },
-            textureInfo: {
-              hasTexture: true,
-              textureStatus: 'applied',
-              diffuseUrl: '/textures/crystal-diffuse.png',
-              resolution: '2048 × 2048',
-              textureMapType: 'Diffuse (Albedo PBR)',
-              format: 'PNG',
-            },
-          })
-          showToast({
-            title: '3D Asset Synthesized (Demo Mode)',
-            message: 'Model loaded into the studio 3D viewer & added to My Assets.',
-            type: 'success',
-          })
-        }
-      },
-    }).catch((err) => {
-      setIsGenerating(false)
-      showToast({ title: 'Simulation Error', message: err.message, type: 'error' })
-    })
+    await submitGenerationRequest(promptText, targetFormat)
   }
 
   return (
@@ -258,22 +154,53 @@ function CreateModel() {
           {currentJob && (
             <GenerationStatusPanel
               job={currentJob}
-              onDismiss={() => setCurrentJob(null)}
+              isPolling={isPolling}
+              isDownloading={isDownloading}
+              pollingNotice={pollingNotice}
+              pollingError={pollingError}
+              downloadError={downloadError}
+              onRetryPolling={retryPolling}
+              onDismiss={dismissJob}
               onViewIn3D={(url) => {
-                if (url) setActiveModelUrl(url)
+                const resolved = validateAndResolveModelUrl(url)
+                if (resolved.valid) {
+                  setViewerExternalError(null)
+                  setActiveModelUrl(resolved.url)
+                } else {
+                  setActiveModelUrl('')
+                  setViewerExternalError({ type: 'invalid', message: resolved.error })
+                }
               }}
-              onSimulatePipeline={handleSimulateDemo}
+              onSimulatePipeline={runSimulatedDemo}
               onRetry={() => handleGenerate(currentJob.prompt, currentJob.output_format)}
+              onDownload={canDownloadGenerated ? downloadGeneratedAsset : undefined}
             />
           )}
 
           <div className="create-preview-area" style={{ height: '480px', marginTop: '16px' }}>
             <ModelViewer
               modelUrl={activeModelUrl}
-              textureUrl={passedAsset?.textureInfo?.diffuseUrl || '/textures/crystal-diffuse.png'}
-              generationId={currentJob?.job_id || passedAsset?.generationId || 'studio-model'}
-              assetName={currentJob?.prompt ? (currentJob.prompt.length > 25 ? currentJob.prompt.slice(0, 25) + '…' : currentJob.prompt) : passedAsset?.name || 'Studio Model'}
+              externalError={viewerExternalError}
+              textureUrl={
+                currentJob?.status === 'completed' && !currentJob?.is_mock
+                  ? null
+                  : passedAsset?.textureInfo?.diffuseUrl || null
+              }
+              generationId={currentJob?.job_id || passedAsset?.job_id || passedAsset?.generationId || 'studio-model'}
+              generationDurationMs={
+                currentJob?.generationDurationMs ?? passedAsset?.generationDurationMs ?? null
+              }
+              assetName={
+                currentJob?.status === 'completed' && currentJob?.prompt
+                  ? currentJob.prompt.length > 25
+                    ? currentJob.prompt.slice(0, 25) + '…'
+                    : currentJob.prompt
+                  : passedAsset?.name || 'Sample Crystal (Test GLB)'
+              }
               height="480px"
+              canDownload={canDownloadGenerated}
+              isDownloading={isDownloading}
+              onDownload={canDownloadGenerated ? downloadGeneratedAsset : null}
             />
           </div>
         </div>

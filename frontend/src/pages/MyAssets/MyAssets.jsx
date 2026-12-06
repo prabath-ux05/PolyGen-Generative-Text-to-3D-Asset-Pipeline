@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { useAssets } from '../../context/AssetContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
+import AssetThumbnail from '../../components/AssetThumbnail/AssetThumbnail.jsx'
 import AssetInfoModal from './AssetInfoModal.jsx'
 import DeleteConfirmModal from './DeleteConfirmModal.jsx'
 import RenameModal from './RenameModal.jsx'
@@ -434,17 +435,11 @@ function MyAssets() {
 
             return (
               <div key={asset.id} className="asset-grid-card card card-hover">
-                {/* Thumbnail / 3D Shape Preview (Task 1) */}
-                <div
-                  className="asset-grid-thumb"
-                  style={{ '--card-thumb-color': asset.thumbnailColor }}
+                {/* Thumbnail / Visual 3D Asset Preview */}
+                <AssetThumbnail
+                  asset={asset}
                   onClick={() => handleViewDetails(asset)}
                 >
-                  <div className="asset-grid-thumb-bg" aria-hidden="true" />
-                  <div className="asset-grid-thumb-shape" aria-hidden="true">
-                    <Box size={38} style={{ color: asset.thumbnailColor }} />
-                  </div>
-
                   {asset.status === 'processing' && (
                     <div className="asset-grid-thumb-overlay">
                       <Loader size={26} className="spin-icon text-accent" />
@@ -480,7 +475,7 @@ function MyAssets() {
                         : 'Clay'}
                     </span>
                   </div>
-                </div>
+                </AssetThumbnail>
 
                 {/* Info Container */}
                 <div className="asset-grid-info">
@@ -634,12 +629,7 @@ function MyAssets() {
                   <tr key={asset.id} className="assets-table-row">
                     <td>
                       <div className="table-asset-name-cell" onClick={() => handleViewDetails(asset)}>
-                        <div
-                          className="table-asset-thumb"
-                          style={{ background: `${asset.thumbnailColor}22` }}
-                        >
-                          <Box size={16} style={{ color: asset.thumbnailColor }} />
-                        </div>
+                        <AssetThumbnail asset={asset} variant="compact" />
                         <span className="table-asset-title">{asset.name}</span>
                       </div>
                     </td>

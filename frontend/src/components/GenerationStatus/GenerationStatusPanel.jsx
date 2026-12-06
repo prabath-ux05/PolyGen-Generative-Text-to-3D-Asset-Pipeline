@@ -10,13 +10,18 @@ import {
   Box,
   Eye,
   Info,
+  Download,
+  RefreshCw,
+  WifiOff,
 } from 'lucide-react'
+import { GenerationJobStatus } from '../../services/generationService.js'
 import './GenerationStatusPanel.css'
 
-function formatDate(isoString) {
+function formatTimestamp(isoString) {
   if (!isoString) return 'Just now'
   try {
     const d = new Date(isoString)
+    if (Number.isNaN(d.getTime())) return 'Just now'
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   } catch {
     return 'Just now'
@@ -25,39 +30,54 @@ function formatDate(isoString) {
 
 export function GenerationStatusPanel({
   job,
+  isPolling = false,
+  isDownloading = false,
+  pollingNotice = null,
+  pollingError = null,
+  downloadError = null,
+  onRetryPolling,
   onDismiss,
   onViewIn3D,
   onSimulatePipeline,
   onRetry,
+  onDownload,
 }) {
   if (!job) return null
 
-  const isUnavailable = job.status === 'unavailable' || job.status === 503
-  const isFailed = job.status === 'failed'
-  const isCompleted = job.status === 'completed'
-  const isProcessing = job.status === 'processing'
-  const isPending = job.status === 'pending'
-  const isSubmitted = job.status === 'submitted'
+  const normalizedStatus = String(job.status || GenerationJobStatus.PENDING).toLowerCase()
+  const isUnavailable =
+    Boolean(job.isServiceUnavailable) ||
+    normalizedStatus === 'unavailable' ||
+    job.status === 503
+  const isFailed = normalizedStatus === GenerationJobStatus.FAILED && !isUnavailable
+  const isCompleted = normalizedStatus === GenerationJobStatus.COMPLETED
+  const isProcessing = normalizedStatus === GenerationJobStatus.PROCESSING
+  const isPending = normalizedStatus === GenerationJobStatus.PENDING
 
   const statusPillClass =
     isCompleted ? 'status-pill-completed' :
-    isFailed ? 'status-pill-failed' :
     isUnavailable ? 'status-pill-unavailable' :
+    isFailed ? 'status-pill-failed' :
     isProcessing ? 'status-pill-processing' :
-    isPending ? 'status-pill-pending' :
-    'status-pill-submitted'
+    'status-pill-pending'
 
   const StatusIcon =
     isCompleted ? CheckCircle2 :
-    isFailed ? AlertCircle :
     isUnavailable ? AlertTriangle :
+    isFailed ? AlertCircle :
     isProcessing ? Loader2 :
-    isPending ? Clock :
-    Loader2
+    Clock
+
+  const hasBackendProgress = typeof job.progress === 'number' && !Number.isNaN(job.progress)
+  const clampedProgress = hasBackendProgress
+    ? Math.max(0, Math.min(100, Math.round(job.progress)))
+    : null
+  const completedModelUrl = job.resolved_model_url || job.model_url || ''
+  const hasValidModelUrl = Boolean(completedModelUrl) && !job.model_url_error
 
   return (
     <div
-      className={`gen-status-panel gen-status-panel-${job.status}`}
+      className={`gen-status-panel gen-status-panel-${isUnavailable ? 'unavailable' : normalizedStatus}`}
       role="region"
       aria-label="Generation Pipeline Status"
     >
@@ -70,19 +90,26 @@ export function GenerationStatusPanel({
           </h4>
           {job.job_id && (
             <span className="gen-status-id-badge" title={`Job ID: ${job.job_id}`}>
-              ID: {job.job_id.length > 18 ? job.job_id.slice(0, 18) + '…' : job.job_id}
+              ID: {job.job_id}
             </span>
           )}
         </div>
 
         <div className="gen-status-actions-top">
-          <span className={`gen-status-pill ${statusPillClass}`}>
+          <span className={`gen-status-pill ${statusPillClass}`} data-testid="generation-status-pill">
             <StatusIcon
               size={12}
-              className={isProcessing || isSubmitted ? 'spin-icon' : ''}
+              className={isProcessing ? 'spin-icon' : ''}
             />
-            {job.status === 'unavailable' ? 'Service Unavailable (503)' : job.status}
+            {isUnavailable ? 'Service Unavailable (503)' : normalizedStatus}
           </span>
+
+          {isPolling && (
+            <span className="gen-polling-badge" title="Automatic status polling active">
+              <RefreshCw size={10} className="spin-icon" />
+              Monitoring
+            </span>
+          )}
 
           {job.is_mock ? (
             <span className="gen-mock-tag" title="Running in simulated demo mode">
@@ -116,11 +143,15 @@ export function GenerationStatusPanel({
         </div>
       )}
 
-      {/* ── Metadata Row ── */}
+      {/* ── Metadata Row: Creation time, Last updated time, Format ── */}
       <div className="gen-status-meta-row">
         <div className="gen-status-meta-item">
           <Clock size={12} />
-          <span>Submitted: {formatDate(job.created_at)}</span>
+          <span>Created: {formatTimestamp(job.created_at)}</span>
+        </div>
+        <div className="gen-status-meta-item">
+          <RefreshCw size={12} />
+          <span>Last Updated: {formatTimestamp(job.updated_at || job.created_at)}</span>
         </div>
         {job.output_format && (
           <div className="gen-status-meta-item">
@@ -128,18 +159,97 @@ export function GenerationStatusPanel({
             <span>Format: {String(job.output_format).toUpperCase()}</span>
           </div>
         )}
-        {job.updated_at && job.updated_at !== job.created_at && (
-          <div className="gen-status-meta-item">
-            <span>Updated: {formatDate(job.updated_at)}</span>
-          </div>
-        )}
       </div>
 
-      {/* ── Indeterminate Activity Indicator for Pending/Processing ── */}
-      {(isProcessing || isPending || isSubmitted) && (
-        <div className="gen-status-activity">
-          <div className="gen-indeterminate-bar">
-            <div className="gen-indeterminate-fill" />
+      {/* ── Status-Specific Design (Task 5) ── */}
+      {isPending && (
+        <div className="gen-status-info-box gen-status-pending-box">
+          <Clock size={16} />
+          <div className="gen-status-info-content">
+            <strong>Request Accepted &amp; Queued</strong>
+            <p>
+              Your generation job is registered and waiting in the pipeline queue. Status updates automatically.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isProcessing && (
+        <div className="gen-status-processing-section">
+          <div className="gen-status-info-box gen-status-processing-box">
+            <Loader2 size={16} className="spin-icon" />
+            <div className="gen-status-info-content">
+              <div className="gen-status-processing-header">
+                <strong>Generating 3D Asset…</strong>
+                {hasBackendProgress && (
+                  <span className="gen-progress-percent">{clampedProgress}%</span>
+                )}
+              </div>
+              <p>Synthesizing geometry, topology, and PBR textures on the backend.</p>
+            </div>
+          </div>
+
+          <div className="gen-status-activity" aria-label="Generation processing indicator">
+            {hasBackendProgress ? (
+              <div className="gen-determinate-bar" role="progressbar" aria-valuenow={clampedProgress} aria-valuemin={0} aria-valuemax={100}>
+                <div className="gen-determinate-fill" style={{ width: `${clampedProgress}%` }} />
+              </div>
+            ) : (
+              <div className="gen-indeterminate-bar">
+                <div className="gen-indeterminate-fill" />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isCompleted && !job.model_url_error && (
+        <div className="gen-status-info-box gen-status-completed-box">
+          <CheckCircle2 size={16} />
+          <div className="gen-status-info-content">
+            <strong>Generation Completed</strong>
+            <p>
+              Your 3D asset is ready and prepared for interactive inspection and download.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isCompleted && job.model_url_error && (
+        <div className="gen-status-error-box" role="alert">
+          <AlertCircle size={18} />
+          <div className="gen-status-error-text">
+            <h5>Generated Asset URL Unavailable</h5>
+            <p>{job.model_url_error}</p>
+          </div>
+        </div>
+      )}
+
+      {downloadError && (
+        <div className="gen-status-error-box" role="alert">
+          <AlertCircle size={18} />
+          <div className="gen-status-error-text">
+            <h5>Download Failed</h5>
+            <p>{downloadError}</p>
+          </div>
+        </div>
+      )}
+
+      {/* ── Temporary Network Warning Banner (Non-fatal during polling retries) ── */}
+      {pollingNotice && (
+        <div className="gen-status-warning-banner" role="status">
+          <AlertTriangle size={15} />
+          <span>{pollingNotice}</span>
+        </div>
+      )}
+
+      {/* ── Persistent Polling Connection Error Banner ── */}
+      {pollingError && (
+        <div className="gen-status-error-box" role="alert">
+          <WifiOff size={18} />
+          <div className="gen-status-error-text">
+            <h5>Status Monitoring Interrupted</h5>
+            <p>{pollingError}</p>
           </div>
         </div>
       )}
@@ -155,33 +265,79 @@ export function GenerationStatusPanel({
                 'Text-to-3D generation engine is not yet integrated into the backend pipeline.'}
             </p>
             <p className="gen-status-503-note">
-              Per Team Lead Day 1–5 specifications: The API received and validated your request successfully. Full AI generation engine execution will activate in upcoming backend integration phases.
+              Per backend specifications: The API received and validated your request successfully. Full AI generation engine execution activates when an adapter is enabled.
             </p>
           </div>
         </div>
       )}
 
-      {/* ── Standard Error Box ── */}
+      {/* ── Failed / Missing Job Error Box ── */}
       {isFailed && (
-        <div className="gen-status-error-box">
+        <div className="gen-status-error-box" role="alert">
           <AlertCircle size={18} />
           <div className="gen-status-error-text">
-            <h5>Generation Failed</h5>
-            <p>{job.error_message || 'An unexpected error occurred during model generation.'}</p>
+            <h5>
+              {job.jobMissing
+                ? 'Job Unavailable — Backend Restarted'
+                : 'Generation Failed'}
+            </h5>
+            <p>
+              {job.error_message || 'An unexpected error occurred during model generation.'}
+            </p>
           </div>
         </div>
       )}
 
       {/* ── Action Buttons ── */}
       <div className="gen-status-footer">
-        {isCompleted && (
+        {isCompleted && hasValidModelUrl && (
+          <>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onViewIn3D && onViewIn3D(completedModelUrl)}
+            >
+              <Eye size={13} />
+              Inspect in 3D Viewer
+            </button>
+            {onDownload && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={isDownloading}
+                onClick={() =>
+                  onDownload(
+                    completedModelUrl,
+                    job.prompt,
+                    job.output_format
+                  )
+                }
+                title="Download generated 3D model asset"
+              >
+                {isDownloading ? (
+                  <>
+                    <Loader2 size={13} className="spin-icon" />
+                    Downloading…
+                  </>
+                ) : (
+                  <>
+                    <Download size={13} />
+                    Download Model ({job.output_format ? String(job.output_format).toUpperCase() : 'GLB'})
+                  </>
+                )}
+              </button>
+            )}
+          </>
+        )}
+
+        {pollingError && onRetryPolling && (
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => onViewIn3D && onViewIn3D(job.model_url || '/models/sample-crystal.obj')}
+            onClick={onRetryPolling}
           >
-            <Eye size={13} />
-            Inspect in 3D Viewer
+            <RefreshCw size={13} />
+            Retry Status Check
           </button>
         )}
 
@@ -197,7 +353,7 @@ export function GenerationStatusPanel({
           </button>
         )}
 
-        {(isFailed || isUnavailable) && onRetry && (
+        {(isFailed || isUnavailable || pollingError) && onRetry && (
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -208,10 +364,13 @@ export function GenerationStatusPanel({
           </button>
         )}
 
-        {isCompleted && (
-          <span className="text-secondary" style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}>
+        {isCompleted && hasValidModelUrl && (
+          <span
+            className="text-secondary"
+            style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}
+          >
             <Info size={12} />
-            Model ready for rotation & inspection
+            Model ready for rotation &amp; inspection
           </span>
         )}
       </div>

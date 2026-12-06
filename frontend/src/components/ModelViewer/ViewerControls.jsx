@@ -17,7 +17,12 @@ import {
   Monitor,
   Copy,
   Check,
+  Download,
+  Scan,
+  Loader2,
 } from 'lucide-react'
+import { downloadModelAsset } from '../../services/generationService.js'
+import { formatDurationMs, formatFileSize } from '../../utils/sessionHistory.js'
 
 function ViewerControls({
   onSetCameraView,
@@ -39,8 +44,12 @@ function ViewerControls({
   modelStats,
   currentModelUrl,
   generationId,
+  generationDurationMs = null,
   assetName,
   onSelectModel,
+  canDownload = true,
+  isDownloading = false,
+  onDownload,
 }) {
   const [showInfoPanel, setShowInfoPanel] = useState(false)
   const [showModelPicker, setShowModelPicker] = useState(false)
@@ -71,9 +80,11 @@ function ViewerControls({
   }, [])
 
   const testModels = [
-    { label: 'Sample Crystal (OBJ)', url: '/models/sample-crystal.obj', format: 'OBJ' },
-    { label: 'Sample Chair (OBJ)', url: '/models/sample-chair.obj', format: 'OBJ' },
-    { label: 'Test Invalid URL (Error Test)', url: '/models/non-existent-model.obj', format: 'OBJ' },
+    { label: 'Sample PolyGen Crystal (GLB Test)', url: '/models/sample-polygen.glb', format: 'GLB' },
+    { label: 'Sample Crystal (OBJ Test)', url: '/models/sample-crystal.obj', format: 'OBJ' },
+    { label: 'Sample Chair (OBJ Test)', url: '/models/sample-chair.obj', format: 'OBJ' },
+    { label: 'Test Missing GLB (Download Error)', url: '/models/non-existent-model.glb', format: 'GLB' },
+    { label: 'Test Unsupported Model (.fbx)', url: '/models/unsupported-test.fbx', format: 'FBX' },
     { label: 'Clear / Empty Viewport', url: '', format: '—' },
   ]
 
@@ -116,6 +127,26 @@ Source: ${modelStats.url || currentModelUrl}`
     navigator.clipboard.writeText(specsText)
     setCopiedSpecs(true)
     setTimeout(() => setCopiedSpecs(false), 2000)
+  }
+
+  async function handleDownload() {
+    if (!canDownload || isDownloading || !currentModelUrl) return
+    if (onDownload) {
+      onDownload(currentModelUrl, assetName, modelStats?.format)
+      return
+    }
+    const cleanUrl = currentModelUrl.split('?')[0].toLowerCase()
+    const format = cleanUrl.endsWith('.obj') ? 'obj' : cleanUrl.endsWith('.gltf') ? 'gltf' : 'glb'
+    try {
+      await downloadModelAsset({
+        modelUrl: currentModelUrl,
+        prompt: assetName,
+        jobId: generationId,
+        format,
+      })
+    } catch {
+      // Fallback error handling handled by caller toast/state when onDownload is provided
+    }
   }
 
   return (
@@ -199,6 +230,17 @@ Source: ${modelStats.url || currentModelUrl}`
           aria-label="Reset View"
         >
           <RotateCcw size={15} />
+        </button>
+
+        {/* Fit Model to View */}
+        <button
+          type="button"
+          className="viewer-tool-btn"
+          onClick={() => onSetCameraView('fit')}
+          title="Fit Model to View"
+          aria-label="Fit Model to View"
+        >
+          <Scan size={15} />
         </button>
 
         {/* Camera Views Menu (Task 1: Front, Side, Top, Iso, Fit) */}
@@ -394,6 +436,24 @@ Source: ${modelStats.url || currentModelUrl}`
           <Info size={15} />
         </button>
 
+        {/* Download Model Button (Enabled only after valid completed asset) */}
+        {currentModelUrl && canDownload && (
+          <button
+            type="button"
+            className="viewer-tool-btn"
+            onClick={handleDownload}
+            disabled={isDownloading}
+            title={
+              isDownloading
+                ? 'Downloading 3D asset…'
+                : `Download Model (${currentModelUrl.toLowerCase().endsWith('.obj') ? 'OBJ' : 'GLB'})`
+            }
+            aria-label="Download 3D Model"
+          >
+            {isDownloading ? <Loader2 size={15} className="spin-icon" /> : <Download size={15} />}
+          </button>
+        )}
+
         {/* Fullscreen Toggle (Task 1) */}
         <button
           type="button"
@@ -432,6 +492,18 @@ Source: ${modelStats.url || currentModelUrl}`
                   <span>{copiedSpecs ? 'Copied!' : 'Copy'}</span>
                 </button>
               )}
+              {currentModelUrl && canDownload && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs text-accent"
+                  onClick={handleDownload}
+                  disabled={isDownloading}
+                  title="Download 3D model file"
+                >
+                  {isDownloading ? <Loader2 size={12} className="spin-icon" /> : <Download size={12} />}
+                  <span>{isDownloading ? 'Downloading…' : 'Download'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="viewer-info-close"
@@ -462,13 +534,23 @@ Source: ${modelStats.url || currentModelUrl}`
                   </span>
                 </div>
 
-                {/* Format (Task 2) */}
+                {/* File Format */}
                 <div className="viewer-info-row">
-                  <span className="info-label">Format</span>
+                  <span className="info-label">File Format</span>
                   <span className="info-val badge-tag">{modelStats.format || 'OBJ'}</span>
                 </div>
 
-                {/* Dimensions (Task 2) */}
+                {/* File Size (shown only when reliably supplied by network/asset loader) */}
+                {formatFileSize(modelStats.fileSizeBytes) && (
+                  <div className="viewer-info-row">
+                    <span className="info-label">File Size</span>
+                    <span className="info-val info-val-mono">
+                      {formatFileSize(modelStats.fileSizeBytes)}
+                    </span>
+                  </div>
+                )}
+
+                {/* Model Dimensions */}
                 <div className="viewer-info-row">
                   <span className="info-label">Dimensions (X×Y×Z)</span>
                   <span className="info-val info-val-mono">
@@ -478,13 +560,13 @@ Source: ${modelStats.url || currentModelUrl}`
                   </span>
                 </div>
 
-                {/* Vertices (Task 2) */}
+                {/* Vertex Count */}
                 <div className="viewer-info-row">
                   <span className="info-label">Vertices</span>
                   <span className="info-val">{modelStats.vertices?.toLocaleString() || '0'}</span>
                 </div>
 
-                {/* Faces / Polygons (Task 2) */}
+                {/* Face Count */}
                 <div className="viewer-info-row">
                   <span className="info-label">Faces / Triangles</span>
                   <span className="info-val info-val-highlight">
@@ -492,18 +574,40 @@ Source: ${modelStats.url || currentModelUrl}`
                   </span>
                 </div>
 
-                {/* Texture Information (Task 2) */}
+                {/* Generation Duration (shown only when supplied by backend timestamps) */}
+                {formatDurationMs(generationDurationMs) && (
+                  <div className="viewer-info-row">
+                    <span className="info-label">Generation Duration</span>
+                    <span className="info-val info-val-mono">
+                      {formatDurationMs(generationDurationMs)}
+                    </span>
+                  </div>
+                )}
+
+                {/* UV & Material Compatibility */}
+                {typeof modelStats.hasUV === 'boolean' && (
+                  <div className="viewer-info-row">
+                    <span className="info-label">UV Mapping</span>
+                    <span className={`info-val ${modelStats.hasUV ? 'info-val-success' : ''}`}>
+                      {modelStats.hasUV ? 'Valid UV Coordinates' : 'No UV Coordinates'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Texture Information */}
                 <div className="viewer-info-row">
-                  <span className="info-label">Texture Info</span>
+                  <span className="info-label">Material &amp; Texture</span>
                   <span className={`info-val ${
-                    textureStatus?.status === 'loaded'
+                    textureStatus?.status === 'loaded' || textureStatus?.status === 'pbr-factor'
                       ? 'info-val-success'
                       : textureStatus?.status === 'error'
                       ? 'info-val-warning'
                       : ''
                   }`}>
                     {textureStatus?.status === 'loaded'
-                      ? (showTexture ? 'Applied PBR Diffuse' : 'Untextured Clay')
+                      ? (showTexture ? 'Applied PBR Texture' : 'Untextured Clay')
+                      : textureStatus?.status === 'pbr-factor'
+                      ? (showTexture ? 'PBR Base Color Material' : 'Untextured Clay')
                       : textureStatus?.status === 'error'
                       ? 'Missing (Fallback Clay)'
                       : showTexture
