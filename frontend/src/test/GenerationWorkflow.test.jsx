@@ -60,6 +60,7 @@ describe('End-to-End Generation Workflow: Prompt -> Polling -> model_url -> View
 
   beforeEach(() => {
     viewerRenderCalls.length = 0
+    window.sessionStorage.clear()
     vi.restoreAllMocks()
   })
 
@@ -150,7 +151,7 @@ describe('End-to-End Generation Workflow: Prompt -> Polling -> model_url -> View
 
     // 3. Pending state -> Job ID displayed, viewer still has NOT loaded generated model, download still disabled
     await waitFor(() => {
-      expect(screen.getByText(new RegExp(`ID: ${jobId}`))).toBeInTheDocument()
+      expect(screen.getAllByText(new RegExp(`ID: ${jobId}`)).length).toBeGreaterThanOrEqual(1)
     })
     expect(screen.getByTestId('viewer-model-url').textContent).toBe('/models/sample-polygen.glb')
     expect(headerDownloadBtn).toBeDisabled()

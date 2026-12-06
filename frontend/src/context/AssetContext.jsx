@@ -1,4 +1,10 @@
-import { createContext, useContext, useState, useEffect } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import {
+  readSessionJobs,
+  upsertSessionJobRecord,
+  markSessionJobExpiredRecord,
+  clearSessionJobRecords,
+} from '../utils/sessionHistory.js'
 
 const AssetContext = createContext(null)
 
@@ -14,6 +20,7 @@ const initialEnrichedAssets = [
     format: 'GLB',
     modelUrl: '/models/sample-crystal.obj',
     thumbnailColor: '#7c5cfc',
+    thumbnailUrl: '/thumbnails/castle.jpg',
     meshMetadata: {
       vertices: 14280,
       faces: 24150,
@@ -41,6 +48,7 @@ const initialEnrichedAssets = [
     format: 'OBJ',
     modelUrl: '/models/sample-chair.obj',
     thumbnailColor: '#5b8def',
+    thumbnailUrl: '/thumbnails/spaceship.jpg',
     meshMetadata: {
       vertices: 8240,
       faces: 15600,
@@ -68,6 +76,7 @@ const initialEnrichedAssets = [
     format: 'GLB',
     modelUrl: null,
     thumbnailColor: '#f59e0b',
+    thumbnailUrl: '/thumbnails/dragon.jpg',
     meshMetadata: null, // Generation pending
     textureInfo: {
       hasTexture: false,
@@ -88,6 +97,7 @@ const initialEnrichedAssets = [
     format: 'OBJ',
     modelUrl: '/models/sample-crystal.obj',
     thumbnailColor: '#22c55e',
+    thumbnailUrl: '/thumbnails/cottage.jpg',
     meshMetadata: {
       vertices: 5720,
       faces: 9840,
@@ -115,6 +125,7 @@ const initialEnrichedAssets = [
     format: '—',
     modelUrl: null,
     thumbnailColor: '#ef4444',
+    thumbnailUrl: '/thumbnails/sword.jpg',
     meshMetadata: null,
     textureInfo: {
       hasTexture: false,
@@ -136,6 +147,7 @@ const initialEnrichedAssets = [
     format: 'GLB',
     modelUrl: '/models/sample-crystal.obj',
     thumbnailColor: '#38bdf8',
+    thumbnailUrl: '/thumbnails/monolith.jpg',
     meshMetadata: {
       vertices: 21300,
       faces: 38200,
@@ -163,6 +175,7 @@ const initialEnrichedAssets = [
     format: 'OBJ',
     modelUrl: '/models/sample-chair.obj',
     thumbnailColor: '#a855f7',
+    thumbnailUrl: '/thumbnails/chair.jpg',
     meshMetadata: {
       vertices: 7200,
       faces: 12400,
@@ -190,6 +203,7 @@ const initialEnrichedAssets = [
     format: 'GLB',
     modelUrl: '/models/sample-crystal.obj',
     thumbnailColor: '#10b981',
+    thumbnailUrl: '/thumbnails/tree.jpg',
     meshMetadata: {
       vertices: 3200,
       faces: 5400,
@@ -222,6 +236,9 @@ export function AssetProvider({ children }) {
     return initialEnrichedAssets
   })
 
+  // Session-only generation job history (does not persist across backend restarts)
+  const [sessionJobs, setSessionJobs] = useState(() => readSessionJobs())
+
   useEffect(() => {
     try {
       localStorage.setItem('polygen_assets', JSON.stringify(assets))
@@ -229,6 +246,24 @@ export function AssetProvider({ children }) {
       // Ignore storage errors
     }
   }, [assets])
+
+  const recordSessionJob = useCallback((job) => {
+    const updated = upsertSessionJobRecord(job)
+    setSessionJobs(updated)
+    return updated
+  }, [])
+
+  const markSessionJobExpired = useCallback((jobId, errorMessage) => {
+    const updated = markSessionJobExpiredRecord(jobId, errorMessage)
+    setSessionJobs(updated)
+    return updated
+  }, [])
+
+  const clearSessionJobs = useCallback(() => {
+    const updated = clearSessionJobRecords()
+    setSessionJobs(updated)
+    return updated
+  }, [])
 
   function deleteAsset(id) {
     setAssets((prev) => prev.filter((a) => a.id !== id))
@@ -260,6 +295,10 @@ export function AssetProvider({ children }) {
     <AssetContext.Provider
       value={{
         assets,
+        sessionJobs,
+        recordSessionJob,
+        markSessionJobExpired,
+        clearSessionJobs,
         deleteAsset,
         renameAsset,
         addAsset,
@@ -280,4 +319,9 @@ export function useAssets() {
     throw new Error('useAssets must be used within an AssetProvider')
   }
   return context
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useOptionalAssets() {
+  return useContext(AssetContext)
 }

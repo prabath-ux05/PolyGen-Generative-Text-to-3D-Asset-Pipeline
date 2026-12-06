@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Zap, Info, Download, Loader2 } from 'lucide-react'
+import { ArrowRight, Zap, Info, Download, Loader2, HelpCircle, X } from 'lucide-react'
 import StatsCard from '../../components/StatsCard/StatsCard.jsx'
 import PromptInput from '../../components/PromptInput/PromptInput.jsx'
 import RecentAssets from '../../components/RecentAssets/RecentAssets.jsx'
@@ -14,14 +14,33 @@ import './Dashboard.css'
 
 // Test sample GLB used only for initial interactive viewer preview before live generation completes
 const SAMPLE_TEST_GLB_URL = '/models/sample-polygen.glb'
+const ONBOARDING_STORAGE_KEY = 'polygen_onboarding_dismissed'
 
 function Dashboard() {
   const navigate = useNavigate()
   const { showToast } = useToast()
   const [activeModelUrl, setActiveModelUrl] = useState(SAMPLE_TEST_GLB_URL)
   const [viewerExternalError, setViewerExternalError] = useState(null)
+  const [selectedSessionAsset, setSelectedSessionAsset] = useState(null)
+  const [showQuickGuide, setShowQuickGuide] = useState(() => {
+    try {
+      return localStorage.getItem(ONBOARDING_STORAGE_KEY) !== 'true'
+    } catch {
+      return true
+    }
+  })
+
+  const handleDismissGuide = () => {
+    setShowQuickGuide(false)
+    try {
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true')
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   const handleJobCompleted = useCallback((completedJob) => {
+    setSelectedSessionAsset(null)
     if (completedJob?.model_url_error) {
       setActiveModelUrl('')
       setViewerExternalError({
@@ -68,15 +87,32 @@ function Dashboard() {
 
   async function handleGenerate(promptText, outputFormat = 'glb') {
     setViewerExternalError(null)
+    setSelectedSessionAsset(null)
     await submitGenerationRequest(promptText, outputFormat)
   }
 
   function handleAssetPreview(asset) {
+    if (asset?.isSessionJob && (asset.resolved_model_url || asset.modelUrl)) {
+      const targetUrl = asset.resolved_model_url || asset.modelUrl
+      setViewerExternalError(null)
+      setSelectedSessionAsset(asset)
+      setActiveModelUrl(targetUrl)
+      document.getElementById('dashboard-viewer-section')?.scrollIntoView({ behavior: 'smooth' })
+      showToast({
+        title: 'Loaded Session Asset',
+        message: asset.prompt?.slice(0, 40) || asset.job_id,
+        type: 'info',
+      })
+      return
+    }
+
     const url = asset?.name?.toLowerCase().includes('chair')
       ? '/models/sample-chair.obj'
       : '/models/sample-polygen.glb'
     setViewerExternalError(null)
+    setSelectedSessionAsset(null)
     setActiveModelUrl(url)
+    document.getElementById('dashboard-viewer-section')?.scrollIntoView({ behavior: 'smooth' })
     showToast({
       title: `Previewing ${asset.name}`,
       message: 'Loaded into interactive 3D viewer.',
@@ -84,12 +120,20 @@ function Dashboard() {
     })
   }
 
+  const effectiveCanDownload =
+    Boolean(selectedSessionAsset?.resolved_model_url || selectedSessionAsset?.modelUrl) ||
+    canDownloadGenerated
+
   async function handleDownloadModel(url, name, format) {
-    if (!canDownloadGenerated) return
+    if (!effectiveCanDownload) return
     await downloadGeneratedAsset(
-      url || currentJob?.resolved_model_url || currentJob?.model_url,
-      name || currentJob?.prompt,
-      format || currentJob?.output_format || 'glb'
+      url ||
+        selectedSessionAsset?.resolved_model_url ||
+        selectedSessionAsset?.modelUrl ||
+        currentJob?.resolved_model_url ||
+        currentJob?.model_url,
+      name || selectedSessionAsset?.prompt || currentJob?.prompt,
+      format || selectedSessionAsset?.output_format || currentJob?.output_format || 'glb'
     )
   }
 
@@ -116,6 +160,31 @@ function Dashboard() {
           <div className="hero-bg-orb hero-orb-2" />
         </div>
       </section>
+
+      {/* ── First-Time User Quick Guide ── */}
+      {showQuickGuide && (
+        <section className="dashboard-quick-guide card" aria-label="Quick Start Guide">
+          <div className="quick-guide-content">
+            <HelpCircle size={17} className="text-accent" />
+            <div className="quick-guide-steps">
+              <strong>Quick Start:</strong>
+              <span>1. Enter a natural-language prompt</span>
+              <span aria-hidden="true">→</span>
+              <span>2. Track live generation status</span>
+              <span aria-hidden="true">→</span>
+              <span>3. Rotate, inspect wireframe/PBR &amp; download GLB</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={handleDismissGuide}
+            aria-label="Dismiss quick guide"
+          >
+            <X size={14} />
+          </button>
+        </section>
+      )}
 
       {/* ── Prompt Input & Status ── */}
       <section className="dashboard-section">
@@ -179,10 +248,10 @@ function Dashboard() {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={!canDownloadGenerated || isDownloading}
-              onClick={() => handleDownloadModel(currentJob?.resolved_model_url, currentJob?.prompt, currentJob?.output_format)}
+              disabled={!effectiveCanDownload || isDownloading}
+              onClick={() => handleDownloadModel()}
               title={
-                canDownloadGenerated
+                effectiveCanDownload
                   ? 'Download generated GLB asset'
                   : 'Download becomes available after generation completes'
               }
@@ -200,16 +269,25 @@ function Dashboard() {
           <ModelViewer
             modelUrl={activeModelUrl}
             externalError={viewerExternalError}
-            generationId={currentJob?.job_id || 'test-sample-glb'}
+            generationId={
+              selectedSessionAsset?.job_id || currentJob?.job_id || 'test-sample-glb'
+            }
+            generationDurationMs={
+              selectedSessionAsset?.generationDurationMs ??
+              currentJob?.generationDurationMs ??
+              null
+            }
             assetName={
-              currentJob?.status === 'completed' && currentJob?.prompt
+              selectedSessionAsset?.prompt
+                ? selectedSessionAsset.prompt.slice(0, 24)
+                : currentJob?.status === 'completed' && currentJob?.prompt
                 ? currentJob.prompt.slice(0, 24)
                 : 'Sample Crystal (Test GLB)'
             }
             height="500px"
-            canDownload={canDownloadGenerated}
+            canDownload={effectiveCanDownload}
             isDownloading={isDownloading}
-            onDownload={canDownloadGenerated ? handleDownloadModel : null}
+            onDownload={effectiveCanDownload ? handleDownloadModel : null}
           />
         </div>
       </section>

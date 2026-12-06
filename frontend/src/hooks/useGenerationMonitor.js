@@ -12,6 +12,11 @@ import {
   ServiceUnavailableError,
   NetworkError,
 } from '../services/generationService.js'
+import { useOptionalAssets } from '../context/AssetContext.jsx'
+import {
+  computeGenerationDurationMs,
+  upsertSessionJobRecord,
+} from '../utils/sessionHistory.js'
 
 const DEFAULT_POLL_INTERVAL_MS = 2000
 const DEFAULT_MAX_TRANSIENT_RETRIES = 3
@@ -61,21 +66,54 @@ export function useGenerationMonitor({
     currentJobRef.current = currentJob
   }, [currentJob])
 
+  const assetContext = useOptionalAssets()
+  const recordSessionJobFn = assetContext?.recordSessionJob
+
+  const syncSessionHistory = useCallback(
+    (jobSnapshot) => {
+      if (!jobSnapshot?.job_id) return
+      if (recordSessionJobFn) {
+        recordSessionJobFn(jobSnapshot)
+      } else {
+        upsertSessionJobRecord(jobSnapshot)
+      }
+    },
+    [recordSessionJobFn]
+  )
+
   const finalizeCompletedJob = useCallback((jobObj) => {
     const resolved = validateAndResolveModelUrl(jobObj?.model_url)
+    const durationMs = computeGenerationDurationMs(
+      jobObj?.created_at,
+      jobObj?.updated_at,
+      GenerationJobStatus.COMPLETED
+    )
     const finalizedJob = {
       ...jobObj,
       resolved_model_url: resolved.valid ? resolved.url : null,
       model_url_error: resolved.valid ? null : resolved.error,
+      ...(typeof durationMs === 'number' ? { generationDurationMs: durationMs } : {}),
     }
 
-    setCurrentJob((prev) => ({
-      ...prev,
-      ...finalizedJob,
-      prompt: finalizedJob.prompt || prev?.prompt,
-      output_format: finalizedJob.output_format || prev?.output_format,
-      created_at: finalizedJob.created_at || prev?.created_at,
-    }))
+    setCurrentJob((prev) => {
+      const merged = {
+        ...prev,
+        ...finalizedJob,
+        prompt: finalizedJob.prompt || prev?.prompt,
+        output_format: finalizedJob.output_format || prev?.output_format,
+        created_at: finalizedJob.created_at || prev?.created_at,
+      }
+      const computedDuration = computeGenerationDurationMs(
+        merged.created_at,
+        merged.updated_at,
+        GenerationJobStatus.COMPLETED
+      )
+      if (typeof computedDuration === 'number') {
+        merged.generationDurationMs = computedDuration
+      }
+      syncSessionHistory(merged)
+      return merged
+    })
 
     callbacksRef.current.onCompleted?.(finalizedJob)
 
@@ -95,7 +133,7 @@ export function useGenerationMonitor({
     }
 
     return finalizedJob
-  }, [])
+  }, [syncSessionHistory])
 
   // Keep latest callbacks in refs to avoid recreating polling loops
   const callbacksRef = useRef({ onCompleted, onFailed, onJobMissing, onToast })
@@ -247,6 +285,7 @@ export function useGenerationMonitor({
 
           if (jobData.status === GenerationJobStatus.FAILED) {
             stopPolling()
+            syncSessionHistory({ ...currentJobRef.current, ...normalizedJob })
             callbacksRef.current.onFailed?.(normalizedJob)
             callbacksRef.current.onToast?.({
               title: 'Generation Failed',
@@ -257,6 +296,7 @@ export function useGenerationMonitor({
           }
 
           if (isJobActive(jobData.status)) {
+            syncSessionHistory({ ...currentJobRef.current, ...normalizedJob })
             scheduleNext(pollIntervalMs)
           } else {
             stopPolling()
@@ -273,15 +313,20 @@ export function useGenerationMonitor({
 
           setPollingNotice(null)
           setPollingError(null)
-          setCurrentJob((prev) => ({
-            ...prev,
-            job_id: prev?.job_id || jobId,
-            status: GenerationJobStatus.FAILED,
-            updated_at: new Date().toISOString(),
-            error_message: missingMsg,
-            jobMissing: true,
-            is_mock: false,
-          }))
+          setCurrentJob((prev) => {
+            const expiredJob = {
+              ...prev,
+              job_id: prev?.job_id || jobId,
+              status: GenerationJobStatus.FAILED,
+              updated_at: new Date().toISOString(),
+              error_message: missingMsg,
+              jobMissing: true,
+              expired: true,
+              is_mock: false,
+            }
+            syncSessionHistory(expiredJob)
+            return expiredJob
+          })
           callbacksRef.current.onJobMissing?.(jobId, missingMsg)
           callbacksRef.current.onToast?.({
             title: 'Job Not Found (Backend Restarted)',
@@ -332,7 +377,7 @@ export function useGenerationMonitor({
       // Start first poll after configured interval
       scheduleNext(pollIntervalMs)
     },
-    [clearScheduledPoll, finalizeCompletedJob, maxPollAttempts, maxTransientRetries, pollIntervalMs, stopPolling]
+    [clearScheduledPoll, finalizeCompletedJob, maxPollAttempts, maxTransientRetries, pollIntervalMs, stopPolling, syncSessionHistory]
   )
 
   const submitGenerationRequest = useCallback(
@@ -384,6 +429,9 @@ export function useGenerationMonitor({
         }
 
         setCurrentJob(jobResponse)
+        if (jobResponse.job_id) {
+          syncSessionHistory(jobResponse)
+        }
 
         if (jobResponse.job_id && isJobActive(jobResponse.status)) {
           callbacksRef.current.onToast?.({
@@ -494,7 +542,7 @@ export function useGenerationMonitor({
         return null
       }
     },
-    [finalizeCompletedJob, startPolling, stopPolling]
+    [finalizeCompletedJob, startPolling, stopPolling, syncSessionHistory]
   )
 
   const retryPolling = useCallback(() => {

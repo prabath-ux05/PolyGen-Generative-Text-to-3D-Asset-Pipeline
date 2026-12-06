@@ -74,3 +74,8 @@ export function useToast() {
   }
   return context
 }
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useOptionalToast() {
+  return useContext(ToastContext)
+}

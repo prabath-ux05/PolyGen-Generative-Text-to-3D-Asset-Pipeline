@@ -210,3 +210,80 @@ export function computeCameraPosition(presetKey = 'reset', boundingRadius = 2.0,
   const pos = dir.clone().multiplyScalar(dist)
   return [pos.x, pos.y, pos.z]
 }
+
+/**
+ * Inspects a loaded Three.js object/scene for UV coordinates, embedded PBR textures,
+ * and material properties compatible with PolyGen's mesh/texture processing pipeline.
+ */
+export function inspectGlbCompatibility(rootObject) {
+  const report = {
+    meshCount: 0,
+    uvMeshCount: 0,
+    hasUV: false,
+    hasEmbeddedMaterials: false,
+    hasEmbeddedTexture: false,
+    materialNames: [],
+    metallicFactor: null,
+    roughnessFactor: null,
+    doubleSided: false,
+  }
+
+  if (!rootObject || typeof rootObject.traverse !== 'function') {
+    return report
+  }
+
+  const seenMatNames = new Set()
+
+  rootObject.traverse((child) => {
+    if (!child.isMesh) return
+    report.meshCount += 1
+
+    if (child.geometry?.attributes?.uv) {
+      report.uvMeshCount += 1
+    }
+
+    const materials = Array.isArray(child.material)
+      ? child.material
+      : child.material
+      ? [child.material]
+      : []
+
+    for (const mat of materials) {
+      if (!mat) continue
+      report.hasEmbeddedMaterials = true
+
+      if (mat.name && !seenMatNames.has(mat.name)) {
+        seenMatNames.add(mat.name)
+        report.materialNames.push(mat.name)
+      }
+
+      if (
+        mat.map ||
+        mat.normalMap ||
+        mat.roughnessMap ||
+        mat.metalnessMap ||
+        mat.emissiveMap ||
+        mat.aoMap
+      ) {
+        report.hasEmbeddedTexture = true
+        if (mat.map && mat.map.colorSpace !== THREE.SRGBColorSpace) {
+          mat.map.colorSpace = THREE.SRGBColorSpace
+          mat.map.needsUpdate = true
+        }
+      }
+
+      if (report.metallicFactor === null && typeof mat.metalness === 'number') {
+        report.metallicFactor = Number(mat.metalness.toFixed(2))
+      }
+      if (report.roughnessFactor === null && typeof mat.roughness === 'number') {
+        report.roughnessFactor = Number(mat.roughness.toFixed(2))
+      }
+      if (mat.side === THREE.DoubleSide) {
+        report.doubleSided = true
+      }
+    }
+  })
+
+  report.hasUV = report.meshCount > 0 && report.uvMeshCount > 0
+  return report
+}

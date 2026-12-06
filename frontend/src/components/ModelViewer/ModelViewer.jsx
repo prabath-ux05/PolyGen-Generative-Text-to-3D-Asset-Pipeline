@@ -1,6 +1,8 @@
 import { Component, memo, useState, useRef, useCallback, useEffect } from 'react'
-import { Canvas } from '@react-three/fiber'
+import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls, ContactShadows } from '@react-three/drei'
+import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import ModelLoader from './ModelLoader.jsx'
 import ViewerControls from './ViewerControls.jsx'
 import { ViewerEmptyState, ViewerErrorState, ViewerLoadingState } from './ViewerFallback.jsx'
@@ -39,6 +41,52 @@ class ViewerCanvasErrorBoundary extends Component {
   }
 }
 
+const SceneEnvironment = memo(function SceneEnvironment({ lightingPreset }) {
+  const { gl, scene } = useThree()
+
+  useEffect(() => {
+    if (!gl || !scene || typeof THREE.PMREMGenerator !== 'function') return undefined
+    let envRenderTarget = null
+    let pmremGenerator = null
+    let roomScene = null
+
+    try {
+      pmremGenerator = new THREE.PMREMGenerator(gl)
+      pmremGenerator.compileEquirectangularShader()
+      roomScene = new RoomEnvironment()
+      envRenderTarget = pmremGenerator.fromScene(roomScene, 0.04)
+      scene.environment = envRenderTarget.texture
+      if ('environmentIntensity' in scene) {
+        scene.environmentIntensity = lightingPreset === 'studio' ? 0.85 : lightingPreset === 'soft' ? 0.55 : 0.7
+      }
+    } catch {
+      // Safe fallback when WebGL context doesn't support PMREM
+    }
+
+    return () => {
+      if (scene) {
+        scene.environment = null
+      }
+      envRenderTarget?.dispose()
+      pmremGenerator?.dispose()
+      if (roomScene && typeof roomScene.traverse === 'function') {
+        roomScene.traverse((child) => {
+          child.geometry?.dispose?.()
+          if (child.material) {
+            if (Array.isArray(child.material)) {
+              child.material.forEach((m) => m.dispose?.())
+            } else {
+              child.material.dispose?.()
+            }
+          }
+        })
+      }
+    }
+  }, [gl, scene, lightingPreset])
+
+  return null
+})
+
 const SceneContent = memo(function SceneContent({
   modelUrl,
   textureUrl,
@@ -55,6 +103,8 @@ const SceneContent = memo(function SceneContent({
 }) {
   return (
     <>
+      <SceneEnvironment lightingPreset={lightingPreset} />
+
       {/* ── Scene Lighting Presets ── */}
       {lightingPreset === 'studio' ? (
         <>
@@ -150,6 +200,7 @@ function ModelViewer({
   textureUrl: initialTextureUrl = null,
   showTexture: initialShowTexture = true,
   generationId = null,
+  generationDurationMs = null,
   assetName = null,
   externalError = null,
   canDownload = true,
@@ -459,6 +510,7 @@ function ModelViewer({
         modelStats={modelStats}
         currentModelUrl={currentUrl}
         generationId={generationId}
+        generationDurationMs={generationDurationMs}
         assetName={assetName}
         onSelectModel={handleSelectModel}
         canDownload={canDownload && !loadError}

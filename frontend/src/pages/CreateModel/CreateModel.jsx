@@ -8,6 +8,7 @@ import { useToast } from '../../context/ToastContext.jsx'
 import { useAssets } from '../../context/AssetContext.jsx'
 import { useGenerationMonitor } from '../../hooks/useGenerationMonitor.js'
 import { validateAndResolveModelUrl } from '../../services/generationService.js'
+import { resolveAssetThumbnailInfo } from '../../utils/assetThumbnails.js'
 import './CreateModel.css'
 
 const qualityOptions = ['Draft', 'Standard', 'High', 'Ultra']
@@ -28,6 +29,8 @@ function CreateModel() {
   const [viewerExternalError, setViewerExternalError] = useState(null)
 
   const [activeModelUrl, setActiveModelUrl] = useState(() => {
+    if (passedAsset?.resolved_model_url) return passedAsset.resolved_model_url
+    if (passedAsset?.modelUrl) return passedAsset.modelUrl
     if (passedAsset?.name?.toLowerCase().includes('chair')) return '/models/sample-chair.obj'
     return '/models/sample-polygen.glb'
   })
@@ -60,6 +63,7 @@ function CreateModel() {
       setActiveModelUrl(resolvedUrl)
 
       const promptText = completedJob.prompt || 'Generated Model'
+      const thumbMeta = resolveAssetThumbnailInfo({ name: promptText, prompt: promptText })
       const assetEntry = {
         id: 'asset-' + Date.now(),
         generationId: completedJob.job_id,
@@ -69,7 +73,8 @@ function CreateModel() {
         createdAt: completedJob.created_at || new Date().toISOString(),
         format: (completedJob.output_format || 'glb').toUpperCase(),
         modelUrl: resolvedUrl,
-        thumbnailColor: '#7c5cfc',
+        thumbnailColor: thumbMeta.accentColor,
+        thumbnailUrl: thumbMeta.hasStaticImage ? thumbMeta.imageUrl : undefined,
       }
 
       if (completedJob.is_mock) {
@@ -181,7 +186,10 @@ function CreateModel() {
                   ? null
                   : passedAsset?.textureInfo?.diffuseUrl || null
               }
-              generationId={currentJob?.job_id || passedAsset?.generationId || 'studio-model'}
+              generationId={currentJob?.job_id || passedAsset?.job_id || passedAsset?.generationId || 'studio-model'}
+              generationDurationMs={
+                currentJob?.generationDurationMs ?? passedAsset?.generationDurationMs ?? null
+              }
               assetName={
                 currentJob?.status === 'completed' && currentJob?.prompt
                   ? currentJob.prompt.length > 25

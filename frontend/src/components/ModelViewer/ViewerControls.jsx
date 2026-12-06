@@ -22,6 +22,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { downloadModelAsset } from '../../services/generationService.js'
+import { formatDurationMs, formatFileSize } from '../../utils/sessionHistory.js'
 
 function ViewerControls({
   onSetCameraView,
@@ -43,6 +44,7 @@ function ViewerControls({
   modelStats,
   currentModelUrl,
   generationId,
+  generationDurationMs = null,
   assetName,
   onSelectModel,
   canDownload = true,
@@ -532,13 +534,23 @@ Source: ${modelStats.url || currentModelUrl}`
                   </span>
                 </div>
 
-                {/* Format (Task 2) */}
+                {/* File Format */}
                 <div className="viewer-info-row">
-                  <span className="info-label">Format</span>
+                  <span className="info-label">File Format</span>
                   <span className="info-val badge-tag">{modelStats.format || 'OBJ'}</span>
                 </div>
 
-                {/* Dimensions (Task 2) */}
+                {/* File Size (shown only when reliably supplied by network/asset loader) */}
+                {formatFileSize(modelStats.fileSizeBytes) && (
+                  <div className="viewer-info-row">
+                    <span className="info-label">File Size</span>
+                    <span className="info-val info-val-mono">
+                      {formatFileSize(modelStats.fileSizeBytes)}
+                    </span>
+                  </div>
+                )}
+
+                {/* Model Dimensions */}
                 <div className="viewer-info-row">
                   <span className="info-label">Dimensions (X×Y×Z)</span>
                   <span className="info-val info-val-mono">
@@ -548,13 +560,13 @@ Source: ${modelStats.url || currentModelUrl}`
                   </span>
                 </div>
 
-                {/* Vertices (Task 2) */}
+                {/* Vertex Count */}
                 <div className="viewer-info-row">
                   <span className="info-label">Vertices</span>
                   <span className="info-val">{modelStats.vertices?.toLocaleString() || '0'}</span>
                 </div>
 
-                {/* Faces / Polygons (Task 2) */}
+                {/* Face Count */}
                 <div className="viewer-info-row">
                   <span className="info-label">Faces / Triangles</span>
                   <span className="info-val info-val-highlight">
@@ -562,18 +574,40 @@ Source: ${modelStats.url || currentModelUrl}`
                   </span>
                 </div>
 
-                {/* Texture Information (Task 2) */}
+                {/* Generation Duration (shown only when supplied by backend timestamps) */}
+                {formatDurationMs(generationDurationMs) && (
+                  <div className="viewer-info-row">
+                    <span className="info-label">Generation Duration</span>
+                    <span className="info-val info-val-mono">
+                      {formatDurationMs(generationDurationMs)}
+                    </span>
+                  </div>
+                )}
+
+                {/* UV & Material Compatibility */}
+                {typeof modelStats.hasUV === 'boolean' && (
+                  <div className="viewer-info-row">
+                    <span className="info-label">UV Mapping</span>
+                    <span className={`info-val ${modelStats.hasUV ? 'info-val-success' : ''}`}>
+                      {modelStats.hasUV ? 'Valid UV Coordinates' : 'No UV Coordinates'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Texture Information */}
                 <div className="viewer-info-row">
-                  <span className="info-label">Texture Info</span>
+                  <span className="info-label">Material &amp; Texture</span>
                   <span className={`info-val ${
-                    textureStatus?.status === 'loaded'
+                    textureStatus?.status === 'loaded' || textureStatus?.status === 'pbr-factor'
                       ? 'info-val-success'
                       : textureStatus?.status === 'error'
                       ? 'info-val-warning'
                       : ''
                   }`}>
                     {textureStatus?.status === 'loaded'
-                      ? (showTexture ? 'Applied PBR Diffuse' : 'Untextured Clay')
+                      ? (showTexture ? 'Applied PBR Texture' : 'Untextured Clay')
+                      : textureStatus?.status === 'pbr-factor'
+                      ? (showTexture ? 'PBR Base Color Material' : 'Untextured Clay')
                       : textureStatus?.status === 'error'
                       ? 'Missing (Fallback Clay)'
                       : showTexture

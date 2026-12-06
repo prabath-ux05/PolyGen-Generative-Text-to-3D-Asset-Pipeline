@@ -6,6 +6,7 @@ import {
   classifyModelUrl,
   classifyLoaderError,
   disposeThreeObject,
+  inspectGlbCompatibility,
 } from './viewerUtils.js'
 
 const LARGE_MODEL_TRIANGLE_THRESHOLD = 150000
@@ -46,6 +47,8 @@ function ModelLoader({
   const activeModelRef = useRef(null)
   const activeTextureRef = useRef(null)
   const loaderTypeRef = useRef('gltf')
+  const fileSizeBytesRef = useRef(null)
+  const compatibilityRef = useRef(null)
 
   useEffect(() => {
     wireframeRef.current = wireframe
@@ -77,6 +80,8 @@ function ModelLoader({
 
     let isMounted = true
     let loadedRaw = null
+    fileSizeBytesRef.current = null
+    compatibilityRef.current = null
     const isGLTF = classification.type === 'gltf'
     loaderTypeRef.current = classification.type
 
@@ -198,6 +203,8 @@ function ModelLoader({
         const normalizedBox = new THREE.Box3().setFromObject(wrapperGroup)
         const normalizedSize = normalizedBox.getSize(new THREE.Vector3())
         const boundingSphere = normalizedBox.getBoundingSphere(new THREE.Sphere())
+        const compatibility = inspectGlbCompatibility(wrapperGroup)
+        compatibilityRef.current = compatibility
 
         activeModelRef.current = wrapperGroup
         setModel(wrapperGroup)
@@ -208,11 +215,19 @@ function ModelLoader({
           onLoaded({
             url,
             format: isGLTF ? 'GLB / GLTF' : 'Wavefront OBJ',
+            fileSizeBytes: fileSizeBytesRef.current,
             vertices: totalVertices,
             triangles: Math.round(totalTriangles),
             meshCount,
             isLargeModel,
             hasEmbeddedMaterials,
+            hasEmbeddedTexture: compatibility.hasEmbeddedTexture,
+            hasUV: compatibility.hasUV,
+            materialInfo: {
+              names: compatibility.materialNames,
+              metallicFactor: compatibility.metallicFactor,
+              roughnessFactor: compatibility.roughnessFactor,
+            },
             dimensions: {
               x: normalizedSize.x.toFixed(2),
               y: normalizedSize.y.toFixed(2),
@@ -246,9 +261,14 @@ function ModelLoader({
 
     const handleProgress = (xhr) => {
       if (!isMounted) return
-      if (xhr && xhr.total > 0 && onProgress) {
-        const percent = Math.round((xhr.loaded / xhr.total) * 100)
-        onProgress(percent)
+      if (xhr?.total > 0) {
+        fileSizeBytesRef.current = xhr.total
+        if (onProgress) {
+          const percent = Math.round((xhr.loaded / xhr.total) * 100)
+          onProgress(percent)
+        }
+      } else if (xhr?.loaded > 0 && !fileSizeBytesRef.current) {
+        fileSizeBytesRef.current = xhr.loaded
       }
     }
 
@@ -323,10 +343,25 @@ function ModelLoader({
         }
       })
       if (onTextureStatus) {
-        onTextureStatus({
-          status: 'loaded',
-          message: 'GLB PBR materials active.',
-        })
+        const compat = compatibilityRef.current
+        if (compat?.hasEmbeddedTexture) {
+          onTextureStatus({
+            status: 'loaded',
+            source: 'embedded',
+            message: 'GLB base-color PBR texture active.',
+          })
+        } else if (compat?.hasEmbeddedMaterials) {
+          onTextureStatus({
+            status: 'pbr-factor',
+            source: 'embedded',
+            message: 'GLB PBR material (base color factor) active.',
+          })
+        } else {
+          onTextureStatus({
+            status: 'untextured',
+            message: 'Standard PolyGen material active.',
+          })
+        }
       }
       return
     }

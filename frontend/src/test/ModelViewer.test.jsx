@@ -10,6 +10,7 @@ import {
   classifyLoaderError,
   disposeThreeObject,
   computeCameraPosition,
+  inspectGlbCompatibility,
 } from '../components/ModelViewer/viewerUtils.js'
 import ModelViewer from '../components/ModelViewer/ModelViewer.jsx'
 import ViewerControls from '../components/ModelViewer/ViewerControls.jsx'
@@ -63,6 +64,7 @@ const { orbitPropsSpy, mockCamera, mockTarget, mockUpdate } = vi.hoisted(() => {
 
 vi.mock('@react-three/fiber', () => ({
   Canvas: ({ children }) => <div data-testid="r3f-canvas">{children}</div>,
+  useThree: () => ({ gl: null, scene: {} }),
 }))
 
 vi.mock('@react-three/drei', async () => {
@@ -121,6 +123,31 @@ describe('Interactive GLB Model Viewer', () => {
 
       expect(meshCount).toBeGreaterThan(0)
       expect(vertexCount).toBeGreaterThan(0)
+
+      const compat = inspectGlbCompatibility(gltf.scene)
+      expect(compat.hasUV).toBe(true)
+      expect(compat.hasEmbeddedMaterials).toBe(true)
+      expect(compat.materialNames).toContain('PolyGenSamplePBR')
+    })
+
+    it('detects base-color PBR texture and sRGB color space cleanly', () => {
+      const group = new THREE.Group()
+      const geo = new THREE.BoxGeometry(1, 1, 1)
+      const tex = new THREE.Texture()
+      const mat = new THREE.MeshStandardMaterial({
+        name: 'PolyGen_Textured_Material',
+        map: tex,
+        metalness: 0.2,
+        roughness: 0.6,
+      })
+      group.add(new THREE.Mesh(geo, mat))
+
+      const compat = inspectGlbCompatibility(group)
+      expect(compat.hasUV).toBe(true)
+      expect(compat.hasEmbeddedTexture).toBe(true)
+      expect(compat.metallicFactor).toBe(0.2)
+      expect(compat.roughnessFactor).toBe(0.6)
+      expect(tex.colorSpace).toBe(THREE.SRGBColorSpace)
     })
   })
 
@@ -240,6 +267,7 @@ describe('Interactive GLB Model Viewer', () => {
       const onZoomIn = vi.fn()
       const onZoomOut = vi.fn()
       const onToggleGrid = vi.fn()
+      const onToggleWireframe = vi.fn()
       const onToggleFullscreen = vi.fn()
 
       render(
@@ -250,12 +278,15 @@ describe('Interactive GLB Model Viewer', () => {
           showGrid={true}
           onToggleGrid={onToggleGrid}
           wireframe={false}
-          onToggleWireframe={vi.fn()}
+          onToggleWireframe={onToggleWireframe}
           isFullscreen={false}
           onToggleFullscreen={onToggleFullscreen}
+          generationDurationMs={4500}
           modelStats={{
             url: '/models/sample-polygen.glb',
             format: 'GLB / GLTF',
+            fileSizeBytes: 7676,
+            hasUV: true,
             vertices: 192,
             triangles: 64,
             meshCount: 1,
@@ -281,12 +312,18 @@ describe('Interactive GLB Model Viewer', () => {
       fireEvent.click(screen.getByRole('button', { name: /Toggle Grid/i }))
       expect(onToggleGrid).toHaveBeenCalledTimes(1)
 
+      fireEvent.click(screen.getByRole('button', { name: /Toggle Wireframe/i }))
+      expect(onToggleWireframe).toHaveBeenCalledTimes(1)
+
       fireEvent.click(screen.getByRole('button', { name: /Toggle Fullscreen/i }))
       expect(onToggleFullscreen).toHaveBeenCalledTimes(1)
 
       fireEvent.click(screen.getByRole('button', { name: /Model Information/i }))
       expect(screen.getByText(/Model Information/i)).toBeInTheDocument()
       expect(screen.getByText(/GLB \/ GLTF/i)).toBeInTheDocument()
+      expect(screen.getByText(/7\.5 KB/i)).toBeInTheDocument()
+      expect(screen.getByText(/4\.5s/i)).toBeInTheDocument()
+      expect(screen.getByText(/Valid UV Coordinates/i)).toBeInTheDocument()
       expect(screen.getByText(/2\.30m × 3\.20m × 2\.30m/i)).toBeInTheDocument()
     })
 
