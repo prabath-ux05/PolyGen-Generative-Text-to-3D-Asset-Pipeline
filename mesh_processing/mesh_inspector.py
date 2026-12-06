@@ -1,16 +1,16 @@
-
 """Inspect 3D meshes and generate quality reports."""
 
 import json
 import math
 from pathlib import Path
 
+import numpy as np
 import trimesh
 
 
 def inspect_mesh(mesh: trimesh.Trimesh) -> dict:
     """
-    Calculate mesh statistics and identify basic quality issues.
+    Calculate mesh statistics, topology metrics, and quality warnings.
 
     Returns a JSON-compatible dictionary.
     """
@@ -32,19 +32,32 @@ def inspect_mesh(mesh: trimesh.Trimesh) -> dict:
     is_watertight = bool(mesh.is_watertight)
     is_winding_consistent = bool(mesh.is_winding_consistent)
 
-    # Volume is meaningful for a closed, consistently oriented mesh.
     volume = (
         abs(float(mesh.volume))
         if is_watertight and is_winding_consistent
         else None
     )
 
-    # Identify faces with zero or nearly zero area.
+    # Degenerate face detection
     degenerate_face_count = sum(
         1 for area in mesh.area_faces if float(area) <= 1e-12
     )
 
-    # Generate quality warnings.
+    # Topology analysis
+    euler_number = int(mesh.euler_number)
+
+    connected_component_count = len(
+        mesh.split(only_watertight=False)
+    )
+
+    # Duplicate vertex detection using NumPy
+    unique_vertex_count = len(
+        np.unique(mesh.vertices, axis=0)
+    )
+
+    duplicate_vertex_count = vertex_count - unique_vertex_count
+
+    # Generate quality warnings
     warnings = []
 
     if not is_watertight:
@@ -56,6 +69,16 @@ def inspect_mesh(mesh: trimesh.Trimesh) -> dict:
     if degenerate_face_count > 0:
         warnings.append(
             f"Mesh contains {degenerate_face_count} degenerate face(s)."
+        )
+
+    if duplicate_vertex_count > 0:
+        warnings.append(
+            f"Mesh contains {duplicate_vertex_count} duplicate vertex/vertices."
+        )
+
+    if connected_component_count > 1:
+        warnings.append(
+            f"Mesh contains {connected_component_count} disconnected components."
         )
 
     if not math.isfinite(surface_area):
@@ -78,12 +101,19 @@ def inspect_mesh(mesh: trimesh.Trimesh) -> dict:
         "is_watertight": is_watertight,
         "is_winding_consistent": is_winding_consistent,
         "degenerate_face_count": degenerate_face_count,
+        "euler_number": euler_number,
+        "connected_component_count": connected_component_count,
+        "unique_vertex_count": unique_vertex_count,
+        "duplicate_vertex_count": duplicate_vertex_count,
         "quality_status": "warning" if warnings else "good",
         "warnings": warnings,
     }
 
 
-def save_inspection_report(report: dict, output_path: str | Path) -> Path:
+def save_inspection_report(
+    report: dict,
+    output_path: str | Path
+) -> Path:
     """Save a mesh inspection report as a formatted JSON file."""
 
     path = Path(output_path)
