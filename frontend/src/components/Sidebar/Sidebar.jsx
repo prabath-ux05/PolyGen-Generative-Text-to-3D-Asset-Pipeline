@@ -16,11 +16,11 @@ import { useAuth } from '../../context/AuthContext.jsx'
 import './Sidebar.css'
 
 const navItems = [
-  { path: '/',         label: 'Dashboard',          icon: LayoutDashboard },
-  { path: '/create',   label: 'Create 3D Model',    icon: Wand2 },
-  { path: '/assets',   label: 'My Assets',          icon: FolderOpen },
-  { path: '/history',  label: 'Generation History', icon: History },
-  { path: '/templates',label: 'Templates',          icon: LayoutTemplate },
+  { path: '/dashboard', label: 'Dashboard',          icon: LayoutDashboard },
+  { path: '/create',    label: 'Create 3D Model',    icon: Wand2 },
+  { path: '/assets',    label: 'My Assets',          icon: FolderOpen },
+  { path: '/history',   label: 'Generation History', icon: History },
+  { path: '/templates', label: 'Templates',          icon: LayoutTemplate },
 ]
 
 const bottomItems = [
@@ -60,7 +60,7 @@ function Sidebar({ isOpen, onClose }) {
               <li key={path}>
                 <NavLink
                   to={path}
-                  end={path === '/'}
+                  end={path === '/dashboard'}
                   className={({ isActive }) =>
                     `sidebar-nav-item ${isActive ? 'sidebar-nav-item-active' : ''}`
                   }
@@ -119,11 +119,11 @@ function Sidebar({ isOpen, onClose }) {
         ) : (
           <div className="sidebar-user">
             <div className="sidebar-user-avatar" style={{ background: 'var(--bg-card)' }}>
-              G
+              ?
             </div>
             <div className="sidebar-user-info">
-              <span className="sidebar-user-name">Guest Mode</span>
-              <span className="sidebar-user-role">Demo Access</span>
+              <span className="sidebar-user-name">Not Signed In</span>
+              <span className="sidebar-user-role">Authentication Required</span>
             </div>
             <Link
               to="/login"

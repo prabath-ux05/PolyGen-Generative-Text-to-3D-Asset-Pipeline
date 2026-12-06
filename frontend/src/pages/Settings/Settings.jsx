@@ -44,18 +44,18 @@ const faqs = [
   },
 ]
 
-function Settings() {
+function Settings({ initialTab = 'profile' }) {
   const { user, updateProfile } = useAuth()
   const { showToast } = useToast()
-  const [activeTab, setActiveTab] = useState('profile')
+  const [activeTab, setActiveTab] = useState(initialTab)
   const [savedNotice, setSavedNotice] = useState(false)
 
   // Profile State
-  const [fullName, setFullName] = useState(user?.name || 'Samiksha Patil')
-  const [email, setEmail] = useState(user?.email || 'samiksha@polygen.ai')
-  const [role, setRole] = useState(user?.role || 'Frontend Developer')
-  const [organization, setOrganization] = useState('PolyGen AI Lab')
-  const [bio, setBio] = useState('Building interactive 3D WebGL interfaces and generative AI tools.')
+  const [fullName, setFullName] = useState(user?.name || '')
+  const [email, setEmail] = useState(user?.email || '')
+  const [role, setRole] = useState(user?.role || '3D Creator')
+  const [organization, setOrganization] = useState('')
+  const [bio, setBio] = useState('')
 
   // Account & Generation Preferences State
   const [defaultFormat, setDefaultFormat] = useState('GLB')
@@ -79,6 +79,10 @@ function Settings() {
   const [healthStatus, setHealthStatus] = useState(null)
   const [checkingHealth, setCheckingHealth] = useState(false)
   const [openFaqIndex, setOpenFaqIndex] = useState(null)
+
+  useEffect(() => {
+    setActiveTab(initialTab)
+  }, [initialTab])
 
   useEffect(() => {
     if (user) {
@@ -198,9 +202,9 @@ function Settings() {
                   {fullName ? fullName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase() : 'PG'}
                 </div>
                 <div className="settings-avatar-info">
-                  <div className="settings-avatar-name">{fullName || 'PolyGen Creator'}</div>
-                  <div className="settings-avatar-role">{role || '3D Designer'}</div>
-                  <span className="badge badge-purple">Pro Plan Tier</span>
+                  <div className="settings-avatar-name">{fullName || 'Account User'}</div>
+                  <div className="settings-avatar-role">{role || '3D Creator'}</div>
+                  <span className="badge badge-purple">{user?.plan || 'Standard'}</span>
                 </div>
               </div>
 

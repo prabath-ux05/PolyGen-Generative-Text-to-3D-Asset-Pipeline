@@ -7,7 +7,7 @@ import './Auth.css'
 
 function SignUp() {
   const navigate = useNavigate()
-  const { signup, isDemoMode } = useAuth()
+  const { signup, hasBackendAuth } = useAuth()
   const { showToast } = useToast()
 
   const [fullName, setFullName] = useState('')
@@ -19,6 +19,7 @@ function SignUp() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
   const [errors, setErrors] = useState({})
+  const [authError, setAuthError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
 
   // Password strength evaluation
@@ -94,6 +95,7 @@ function SignUp() {
 
   async function handleSubmit(e) {
     e.preventDefault()
+    setAuthError('')
 
     if (!validateForm()) {
       showToast({
@@ -105,29 +107,39 @@ function SignUp() {
     }
 
     setIsLoading(true)
+    try {
+      const result = await signup({ fullName, email, password, rememberMe: false })
+      setIsLoading(false)
 
-    setTimeout(async () => {
-      try {
-        await signup({ fullName, email, rememberMe: true })
-        setIsLoading(false)
-
-        showToast({
-          title: 'Account Created!',
-          message: `Welcome to PolyGen, ${fullName}! Workspace initialized in Demo Mode.`,
-          type: 'success',
-          duration: 5000,
-        })
-
-        navigate('/')
-      } catch {
-        setIsLoading(false)
+      if (!result.success) {
+        const message = result.error || 'Could not create account.'
+        setAuthError(message)
         showToast({
           title: 'Sign Up Error',
-          message: 'An error occurred during account registration.',
+          message,
           type: 'error',
         })
+        return
       }
-    }, 800)
+
+      showToast({
+        title: 'Account Created!',
+        message: `Welcome to PolyGen, ${result.user.name}. Your workspace is ready.`,
+        type: 'success',
+        duration: 5000,
+      })
+
+      navigate('/dashboard', { replace: true })
+    } catch {
+      setIsLoading(false)
+      const message = 'An error occurred during account registration.'
+      setAuthError(message)
+      showToast({
+        title: 'Sign Up Error',
+        message,
+        type: 'error',
+      })
+    }
   }
 
   return (
@@ -137,7 +149,7 @@ function SignUp() {
 
       <div className="auth-card">
         <Link to="/" className="auth-back-link">
-          <ArrowLeft size={14} /> Back to Dashboard
+          <ArrowLeft size={14} /> Back to Home
         </Link>
 
         <div className="auth-header">
@@ -151,13 +163,37 @@ function SignUp() {
           <p className="auth-subtitle">Generate high-fidelity 3D assets from text in seconds</p>
         </div>
 
-        {isDemoMode && (
-          <div className="auth-demo-badge" role="region" aria-label="Demo mode notice">
+        {!hasBackendAuth && (
+          <div className="auth-demo-badge" role="region" aria-label="Local registration notice">
             <Info size={16} />
             <div>
-              <strong>Demo Registration Mode</strong>
-              Live FastAPI backend does not yet provide user persistence. This account will run locally in simulated demo mode.
+              <strong>Local Browser Registration</strong>
+              FastAPI backend auth endpoints are not yet implemented. Your account is saved
+              locally in this browser with salted cryptographic password hashing.
             </div>
+          </div>
+        )}
+
+        {authError && (
+          <div
+            className="auth-error-banner"
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '8px',
+              padding: '10px 14px',
+              marginBottom: '16px',
+              borderRadius: '10px',
+              background: 'rgba(239, 68, 68, 0.12)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              color: '#fca5a5',
+              fontSize: '12.5px',
+              lineHeight: 1.45,
+            }}
+          >
+            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '1px', color: '#ef4444' }} />
+            <span>{authError}</span>
           </div>
         )}
 
@@ -173,11 +209,12 @@ function SignUp() {
                 id="signup-name"
                 type="text"
                 className={`auth-input ${errors.fullName ? 'has-error' : ''}`}
-                placeholder="e.g. Samiksha Patil"
+                placeholder="e.g. Alex Rivera"
                 value={fullName}
                 onChange={(e) => {
                   setFullName(e.target.value)
                   if (errors.fullName) setErrors((prev) => ({ ...prev, fullName: null }))
+                  if (authError) setAuthError('')
                 }}
                 disabled={isLoading}
                 autoComplete="name"
@@ -201,11 +238,12 @@ function SignUp() {
                 id="signup-email"
                 type="email"
                 className={`auth-input ${errors.email ? 'has-error' : ''}`}
-                placeholder="samiksha@polygen.ai"
+                placeholder="you@example.com"
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value)
                   if (errors.email) setErrors((prev) => ({ ...prev, email: null }))
+                  if (authError) setAuthError('')
                 }}
                 disabled={isLoading}
                 autoComplete="email"

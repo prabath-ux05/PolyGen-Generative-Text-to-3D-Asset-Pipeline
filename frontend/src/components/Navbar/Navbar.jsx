@@ -160,12 +160,12 @@ function Navbar({ pageTitles, onMenuToggle }) {
                 aria-label="Profile menu"
                 aria-expanded={profileOpen}
               >
-                <div className="navbar-avatar">{user?.avatar || 'PG'}</div>
+                <div className="navbar-avatar">{user?.avatar || 'U'}</div>
                 <div className="navbar-profile-info">
-                  <span className="navbar-profile-name">{user?.name ? user.name.split(' ')[0] : 'Creator'}</span>
+                  <span className="navbar-profile-name">{user?.name ? user.name.split(' ')[0] : 'Account'}</span>
                   <span className="navbar-profile-plan">
                     <Sparkles size={10} />
-                    {user?.plan || 'Pro Plan'}
+                    {user?.plan || 'Standard'}
                   </span>
                 </div>
                 <ChevronDown
@@ -177,10 +177,10 @@ function Navbar({ pageTitles, onMenuToggle }) {
               {profileOpen && (
                 <div className="navbar-dropdown navbar-profile-dropdown" role="menu">
                   <div className="navbar-dropdown-header navbar-profile-header">
-                    <div className="navbar-avatar navbar-avatar-lg">{user?.avatar || 'PG'}</div>
+                    <div className="navbar-avatar navbar-avatar-lg">{user?.avatar || 'U'}</div>
                     <div>
-                      <p className="navbar-dropdown-name">{user?.name || 'PolyGen Creator'}</p>
-                      <p className="navbar-dropdown-email">{user?.email || 'creator@polygen.ai'}</p>
+                      <p className="navbar-dropdown-name">{user?.name || ''}</p>
+                      <p className="navbar-dropdown-email">{user?.email || ''}</p>
                     </div>
                   </div>
                   <div className="navbar-dropdown-divider" />
@@ -190,7 +190,7 @@ function Navbar({ pageTitles, onMenuToggle }) {
                       role="menuitem"
                       onClick={() => {
                         setProfileOpen(false)
-                        navigate('/settings')
+                        navigate('/profile')
                       }}
                     >
                       <User size={15} /> Profile
@@ -216,9 +216,10 @@ function Navbar({ pageTitles, onMenuToggle }) {
                         logout()
                         showToast({
                           title: 'Signed Out',
-                          message: 'You have returned to Demo Guest mode.',
+                          message: 'Your session has been ended. Sign in again to access your workspace.',
                           type: 'info',
                         })
+                        navigate('/', { replace: true })
                       }}
                     >
                       <LogOut size={15} /> Sign Out

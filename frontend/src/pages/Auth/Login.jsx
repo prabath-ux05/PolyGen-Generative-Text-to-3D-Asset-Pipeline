@@ -1,14 +1,27 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { Box, Mail, Lock, Eye, EyeOff, ArrowRight, Sparkles, AlertCircle, Info, ArrowLeft } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import {
+  Box,
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  AlertCircle,
+  Info,
+  ArrowLeft,
+} from 'lucide-react'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import './Auth.css'
 
 function Login() {
   const navigate = useNavigate()
-  const { login, isDemoMode } = useAuth()
+  const location = useLocation()
+  const { login, hasBackendAuth } = useAuth()
   const { showToast } = useToast()
+
+  const redirectTo = location.state?.from?.pathname || '/dashboard'
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -16,11 +29,11 @@ function Login() {
   const [rememberMe, setRememberMe] = useState(false)
 
   const [errors, setErrors] = useState({})
+  const [authError, setAuthError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [showForgotBox, setShowForgotBox] = useState(false)
   const [forgotEmail, setForgotEmail] = useState('')
 
-  // Validation rules
   function validateForm() {
     const newErrors = {}
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -28,7 +41,7 @@ function Login() {
     if (!email.trim()) {
       newErrors.email = 'Email address is required.'
     } else if (!emailRegex.test(email.trim())) {
-      newErrors.email = 'Please enter a valid email address (e.g., user@polygen.ai).'
+      newErrors.email = 'Please enter a valid email address (e.g., name@example.com).'
     }
 
     if (!password) {
@@ -43,6 +56,7 @@ function Login() {
 
   async function handleSubmit(e) {
     e.preventDefault()
+    setAuthError('')
 
     if (!validateForm()) {
       showToast({
@@ -54,40 +68,38 @@ function Login() {
     }
 
     setIsLoading(true)
+    try {
+      const result = await login({ email, password, rememberMe })
+      setIsLoading(false)
 
-    // Simulate authentication delay
-    setTimeout(async () => {
-      try {
-        await login({ email, rememberMe })
-        setIsLoading(false)
-
-        showToast({
-          title: 'Welcome Back!',
-          message: `Logged in successfully as ${email} (Demo Mode).`,
-          type: 'success',
-        })
-
-        navigate('/')
-      } catch {
-        setIsLoading(false)
+      if (!result.success) {
+        const message = result.error || 'Invalid email or password.'
+        setAuthError(message)
         showToast({
           title: 'Sign In Failed',
-          message: 'An unexpected error occurred during demo sign-in.',
+          message,
           type: 'error',
         })
+        return
       }
-    }, 700)
-  }
 
-  function handleQuickFillDemo() {
-    setEmail('samiksha@polygen.ai')
-    setPassword('PolyGen2026!')
-    setErrors({})
-    showToast({
-      title: 'Demo Credentials Loaded',
-      message: 'Prefilled demo credentials for Samiksha Patil.',
-      type: 'info',
-    })
+      showToast({
+        title: `Welcome Back, ${result.user.name}!`,
+        message: `Signed in as ${result.user.email}.`,
+        type: 'success',
+      })
+
+      navigate(redirectTo, { replace: true })
+    } catch {
+      setIsLoading(false)
+      const message = 'Unable to sign in. Please try again.'
+      setAuthError(message)
+      showToast({
+        title: 'Sign In Failed',
+        message,
+        type: 'error',
+      })
+    }
   }
 
   function handleSendReset(e) {
@@ -95,15 +107,16 @@ function Login() {
     if (!forgotEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail)) {
       showToast({
         title: 'Invalid Email',
-        message: 'Please provide a valid email to receive reset instructions.',
+        message: 'Please enter a valid email address.',
         type: 'error',
       })
       return
     }
 
     showToast({
-      title: 'Reset Link Dispatched',
-      message: `Password reset simulation sent to ${forgotEmail}. No live emails sent in Demo Mode.`,
+      title: 'Password Reset Unavailable',
+      message:
+        'FastAPI backend authentication and email delivery are not implemented yet. Create a new local account on Sign Up if needed.',
       type: 'info',
       duration: 5000,
     })
@@ -118,7 +131,7 @@ function Login() {
 
       <div className="auth-card">
         <Link to="/" className="auth-back-link">
-          <ArrowLeft size={14} /> Back to Dashboard
+          <ArrowLeft size={14} /> Back to Home
         </Link>
 
         <div className="auth-header">
@@ -132,13 +145,37 @@ function Login() {
           <p className="auth-subtitle">Sign in to your PolyGen 3D asset generation workspace</p>
         </div>
 
-        {isDemoMode && (
-          <div className="auth-demo-badge" role="region" aria-label="Demo mode notice">
+        {!hasBackendAuth && (
+          <div className="auth-demo-badge" role="region" aria-label="Local authentication notice">
             <Info size={16} />
             <div>
-              <strong>Demo / Mock Authentication Active</strong>
-              Backend auth endpoints are scaffolded. This session runs in frontend demo mode; no plain-text passwords are saved.
+              <strong>Local Browser Account Mode</strong>
+              FastAPI backend auth endpoints are not yet implemented. Credentials are verified
+              locally using salted cryptographic hashes; no plain-text passwords are stored.
             </div>
+          </div>
+        )}
+
+        {authError && (
+          <div
+            className="auth-error-banner"
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '8px',
+              padding: '10px 14px',
+              marginBottom: '16px',
+              borderRadius: '10px',
+              background: 'rgba(239, 68, 68, 0.12)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              color: '#fca5a5',
+              fontSize: '12.5px',
+              lineHeight: 1.45,
+            }}
+          >
+            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '1px', color: '#ef4444' }} />
+            <span>{authError}</span>
           </div>
         )}
 
@@ -159,6 +196,7 @@ function Login() {
                 onChange={(e) => {
                   setEmail(e.target.value)
                   if (errors.email) setErrors((prev) => ({ ...prev, email: null }))
+                  if (authError) setAuthError('')
                 }}
                 disabled={isLoading}
                 autoComplete="email"
@@ -196,6 +234,7 @@ function Login() {
                 onChange={(e) => {
                   setPassword(e.target.value)
                   if (errors.password) setErrors((prev) => ({ ...prev, password: null }))
+                  if (authError) setAuthError('')
                 }}
                 disabled={isLoading}
                 autoComplete="current-password"
@@ -219,7 +258,7 @@ function Login() {
           {/* Inline Forgot Password Box */}
           {showForgotBox && (
             <div className="auth-forgot-box">
-              <p>Enter your email and we will send a demo password reset link:</p>
+              <p>Enter your email to check reset availability:</p>
               <div className="auth-input-wrapper">
                 <Mail size={15} className="auth-input-icon" />
                 <input
@@ -236,7 +275,7 @@ function Login() {
                   className="btn btn-secondary btn-sm"
                   onClick={handleSendReset}
                 >
-                  Send Reset Link
+                  Check Reset Status
                 </button>
                 <button
                   type="button"
@@ -261,15 +300,6 @@ function Login() {
               />
               <span>Remember this session</span>
             </label>
-
-            <button
-              type="button"
-              className="auth-quick-demo"
-              onClick={handleQuickFillDemo}
-              title="Autofill Samiksha Patil test account"
-            >
-              <Sparkles size={12} /> Demo Fill
-            </button>
           </div>
 
           {/* Submit */}
@@ -296,7 +326,6 @@ function Login() {
           <span>Social Authentication</span>
         </div>
 
-        {/* OAuth note per instructions */}
         <div className="auth-oauth-notice">
           <Info size={14} />
           <span>Google Workspace SSO integration</span>

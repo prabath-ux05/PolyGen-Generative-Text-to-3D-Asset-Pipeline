@@ -1,0 +1,240 @@
+/* ============================================================
+   PolyGen Design System – Public Welcome / Landing Page
+   ============================================================ */
+
+.landing-page {
+  min-height: 100vh;
+  background: var(--bg-base, #0d0f17);
+  color: var(--text-primary, #f0f2ff);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.landing-glow {
+  position: absolute;
+  width: 640px;
+  height: 640px;
+  border-radius: 50%;
+  filter: blur(130px);
+  pointer-events: none;
+  opacity: 0.2;
+}
+
+.landing-glow-1 {
+  top: -220px;
+  left: -120px;
+  background: radial-gradient(circle, #7c5cfc 0%, transparent 70%);
+}
+
+.landing-glow-2 {
+  bottom: -240px;
+  right: -100px;
+  background: radial-gradient(circle, #5b8def 0%, transparent 70%);
+}
+
+.landing-header {
+  position: relative;
+  z-index: 2;
+  max-width: 1200px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 20px 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.landing-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  text-decoration: none;
+  color: inherit;
+}
+
+.landing-brand-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #7c5cfc 0%, #5b8def 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  box-shadow: 0 0 24px rgba(124, 92, 252, 0.45);
+}
+
+.landing-brand-name {
+  display: block;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  color: #f8fafc;
+}
+
+.landing-brand-tag {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted, #94a3b8);
+}
+
+.landing-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.landing-main {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  max-width: 1160px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 40px 28px 64px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 52px;
+}
+
+.landing-hero {
+  max-width: 740px;
+  margin: 0 auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.landing-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c7d2fe;
+  background: rgba(124, 92, 252, 0.14);
+  border: 1px solid rgba(124, 92, 252, 0.35);
+}
+
+.landing-title {
+  margin: 0;
+  font-size: clamp(32px, 5vw, 50px);
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: -1px;
+  color: #f8fafc;
+}
+
+.landing-title-gradient {
+  background: linear-gradient(135deg, #a78bfa 0%, #60a5fa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.landing-subtitle {
+  margin: 0;
+  max-width: 620px;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--text-secondary, #9ba3c0);
+}
+
+.landing-cta-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.landing-cta-primary,
+.landing-cta-secondary {
+  padding: 12px 22px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.landing-auth-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-muted, #94a3b8);
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: rgba(18, 21, 31, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.landing-auth-note svg {
+  color: #34d399;
+  flex-shrink: 0;
+}
+
+.landing-features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 18px;
+}
+
+.landing-feature-card {
+  background: var(--bg-surface, #12151f);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.landing-feature-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(124, 92, 252, 0.35);
+}
+
+.landing-feature-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(124, 92, 252, 0.14);
+  border: 1px solid rgba(124, 92, 252, 0.28);
+  color: #a78bfa;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.landing-feature-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.landing-feature-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary, #9ba3c0);
+}
+
+@media (max-width: 640px) {
+  .landing-header {
+    padding: 16px 18px;
+  }
+  .landing-main {
+    padding: 24px 18px 48px;
+    gap: 36px;
+  }
+}
