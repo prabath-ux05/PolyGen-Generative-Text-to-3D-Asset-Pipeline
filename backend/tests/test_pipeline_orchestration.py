@@ -686,13 +686,17 @@ def test_real_mesh_post_processing_and_glb_export(tmp_path):
     assert inspection["is_watertight"] is True
     assert math.isfinite(inspection["surface_area"])
 
-    # 2. Planar UV generation
+    # 2. Planar UV generation (splits vertices per triangular face -> 3 * num_faces)
     uv_mesh = generate_uv(base_mesh)
+    expected_uv_vertices = num_faces * 3
     assert hasattr(uv_mesh.visual, "uv")
-    assert uv_mesh.visual.uv.shape == (num_verts, 2)
+    assert uv_mesh.visual.uv.shape == (expected_uv_vertices, 2)
+    assert len(uv_mesh.vertices) == expected_uv_vertices
+    assert len(uv_mesh.faces) == num_faces
     assert np.isfinite(uv_mesh.visual.uv).all()
     assert float(uv_mesh.visual.uv.min()) >= 0.0
     assert float(uv_mesh.visual.uv.max()) <= 1.0
+    np.testing.assert_allclose(uv_mesh.bounds, base_mesh.bounds)
 
     # 3. PBR material synthesis
     material = build_pbr_material(
@@ -724,10 +728,14 @@ def test_real_mesh_post_processing_and_glb_export(tmp_path):
     else:
         reloaded_mesh = reloaded
 
-    assert len(reloaded_mesh.vertices) == num_verts
+    assert len(reloaded_mesh.vertices) == expected_uv_vertices
     assert len(reloaded_mesh.faces) == num_faces
     assert np.isfinite(reloaded_mesh.vertices).all()
     np.testing.assert_allclose(reloaded_mesh.extents, base_mesh.extents, rtol=1e-3)
+    np.testing.assert_allclose(reloaded_mesh.bounds, base_mesh.bounds, atol=1e-5)
+    assert getattr(reloaded_mesh.visual, "uv", None) is not None
+    assert reloaded_mesh.visual.uv.shape == (expected_uv_vertices, 2)
+    assert reloaded_mesh.visual.material.name == "PolyGen_Mat_RealMeshTest"
 
 
 def test_pipeline_orchestrator_real_mesh_neural_adapter_end_to_end(tmp_path):
@@ -790,8 +798,12 @@ def test_pipeline_orchestrator_real_mesh_neural_adapter_end_to_end(tmp_path):
             loaded_mesh = trimesh.util.concatenate(list(reloaded.geometry.values()))
         else:
             loaded_mesh = reloaded
-        assert len(loaded_mesh.vertices) == len(complex_mesh.vertices)
+        assert len(loaded_mesh.vertices) == len(complex_mesh.faces) * 3
         assert len(loaded_mesh.faces) == len(complex_mesh.faces)
+        np.testing.assert_allclose(loaded_mesh.bounds, complex_mesh.bounds, atol=1e-5)
+        assert getattr(loaded_mesh.visual, "uv", None) is not None
+        assert loaded_mesh.visual.uv.shape == (len(complex_mesh.faces) * 3, 2)
+        assert getattr(loaded_mesh.visual, "material", None) is not None
 
 
 def test_pipeline_orchestrator_string_output_format_handling(tmp_path):
