@@ -25,6 +25,7 @@ import './MyAssets.css'
 const statusConfig = {
   completed: { label: 'Completed', icon: CheckCircle, badgeClass: 'badge-green' },
   processing: { label: 'Processing', icon: Loader, badgeClass: 'badge-yellow' },
+  pending: { label: 'Pending', icon: Clock, badgeClass: 'badge-purple' },
   failed: { label: 'Failed', icon: XCircle, badgeClass: 'badge-red' },
 }
 
@@ -68,14 +69,16 @@ function AssetInfoModal({
             <div>
               <div className="asset-modal-title-row">
                 <h2 className="asset-modal-title">{asset.name}</h2>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-icon btn-sm"
-                  onClick={() => onRename && onRename(asset)}
-                  title="Rename Asset"
-                >
-                  <Edit2 size={13} />
-                </button>
+                {!asset.isSessionJob && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon btn-sm"
+                    onClick={() => onRename && onRename(asset)}
+                    title="Rename Asset"
+                  >
+                    <Edit2 size={13} />
+                  </button>
+                )}
               </div>
               <div className="asset-modal-sub-badges">
                 <span className={`badge ${status.badgeClass}`}>
@@ -89,7 +92,7 @@ function AssetInfoModal({
           </div>
 
           <div className="asset-modal-header-actions">
-            {onOpenInStudio && asset.status === 'completed' && (
+            {onOpenInStudio && asset.status === 'completed' && asset.modelUrl && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -326,14 +329,16 @@ function AssetInfoModal({
         {/* Modal Footer */}
         <div className="asset-modal-footer">
           <div className="asset-modal-footer-left">
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm text-red"
-              onClick={() => onDelete && onDelete(asset)}
-            >
-              <Trash2 size={13} />
-              Delete Asset
-            </button>
+            {!asset.isSessionJob && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm text-red"
+                onClick={() => onDelete && onDelete(asset)}
+              >
+                <Trash2 size={13} />
+                Delete Asset
+              </button>
+            )}
           </div>
 
           <div className="asset-modal-footer-right">
@@ -341,7 +346,7 @@ function AssetInfoModal({
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={() => onDownload && onDownload(asset)}
-              disabled={asset.status !== 'completed'}
+              disabled={asset.status !== 'completed' || !asset.modelUrl}
             >
               <Download size={13} />
               Download {asset.format || '3D Asset'}

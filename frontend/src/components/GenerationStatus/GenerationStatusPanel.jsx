@@ -161,14 +161,14 @@ export function GenerationStatusPanel({
         )}
       </div>
 
-      {/* ── Status-Specific Design (Task 5) ── */}
+      {/* ── Status-Specific Design ── */}
       {isPending && (
         <div className="gen-status-info-box gen-status-pending-box">
           <Clock size={16} />
           <div className="gen-status-info-content">
-            <strong>Request Accepted &amp; Queued</strong>
+            <strong>Pending — Your request is waiting</strong>
             <p>
-              Your generation job is registered and waiting in the pipeline queue. Status updates automatically.
+              Your request is waiting in the pipeline queue. Status updates automatically.
             </p>
           </div>
         </div>
@@ -180,12 +180,12 @@ export function GenerationStatusPanel({
             <Loader2 size={16} className="spin-icon" />
             <div className="gen-status-info-content">
               <div className="gen-status-processing-header">
-                <strong>Generating 3D Asset…</strong>
+                <strong>Processing — Your 3D model is being generated…</strong>
                 {hasBackendProgress && (
                   <span className="gen-progress-percent">{clampedProgress}%</span>
                 )}
               </div>
-              <p>Synthesizing geometry, topology, and PBR textures on the backend.</p>
+              <p>Your 3D model is being generated from your prompt on the backend.</p>
             </div>
           </div>
 
@@ -207,9 +207,9 @@ export function GenerationStatusPanel({
         <div className="gen-status-info-box gen-status-completed-box">
           <CheckCircle2 size={16} />
           <div className="gen-status-info-content">
-            <strong>Generation Completed</strong>
+            <strong>Completed — Your 3D model is ready</strong>
             <p>
-              Your 3D asset is ready and prepared for interactive inspection and download.
+              Your 3D model is ready for interactive inspection and GLB download.
             </p>
           </div>
         </div>
@@ -282,7 +282,8 @@ export function GenerationStatusPanel({
                 : 'Generation Failed'}
             </h5>
             <p>
-              {job.error_message || 'An unexpected error occurred during model generation.'}
+              {job.error_message ||
+                'Generation could not be completed. Check your prompt or backend connection and try again.'}
             </p>
           </div>
         </div>
