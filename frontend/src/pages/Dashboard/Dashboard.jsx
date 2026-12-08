@@ -68,6 +68,10 @@ function Dashboard() {
     }
   }, [])
 
+  const handleJobFailed = useCallback(() => {
+    setSelectedSessionAsset(null)
+  }, [])
+
   const {
     currentJob,
     isGenerating,
@@ -84,6 +88,7 @@ function Dashboard() {
     dismissJob,
   } = useGenerationMonitor({
     onCompleted: handleJobCompleted,
+    onFailed: handleJobFailed,
     onToast: showToast,
   })
 

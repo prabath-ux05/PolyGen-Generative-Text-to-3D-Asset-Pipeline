@@ -1,10 +1,14 @@
 """Centralized application configuration and metadata."""
 
 import os
+import sys
+from pathlib import Path
 
 APP_NAME: str = "PolyGen API"
 APP_DESCRIPTION: str = "Generative Text-to-3D Asset Pipeline"
 API_VERSION: str = "0.1.0"
+
+ROOT_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent
 
 # Default allowed frontend origins for CORS (e.g. React/Vite/Next development servers)
 DEFAULT_CORS_ORIGINS: list[str] = [
@@ -12,9 +16,30 @@ DEFAULT_CORS_ORIGINS: list[str] = [
     "http://127.0.0.1:3000",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+    "http://localhost:5175",
+    "http://127.0.0.1:5175",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
     "http://localhost:8080",
     "http://127.0.0.1:8080",
 ]
+
+
+def _load_server_dotenv() -> None:
+    """Load root .env when running the FastAPI server outside pytest unit suites."""
+    if "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ:
+        return
+    env_file = ROOT_DIR / ".env"
+    if not env_file.is_file():
+        return
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(dotenv_path=env_file, override=False)
+    except ImportError:
+        pass
 
 
 def get_cors_origins() -> list[str]:
@@ -23,6 +48,7 @@ def get_cors_origins() -> list[str]:
     Reads ALLOWED_ORIGINS as a comma-separated list of origins.
     Wildcard ('*') origins with credentials enabled are strictly prevented.
     """
+    _load_server_dotenv()
     raw_origins = os.getenv("ALLOWED_ORIGINS")
     if raw_origins:
         parsed = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
@@ -32,7 +58,7 @@ def get_cors_origins() -> list[str]:
 
 
 # Pipeline adapter mode configuration:
-# "none" -> unintegrated (returns 503 per Day 4/10 contracts)
+# "none" -> unintegrated (returns 503 per scaffold contracts)
 # "synthetic" -> isolated deterministic geometry generation (Stage 2)
 # "neural" -> live neural inference
 DEFAULT_PIPELINE_ADAPTER: str = "none"
@@ -40,5 +66,5 @@ DEFAULT_PIPELINE_ADAPTER: str = "none"
 
 def get_pipeline_adapter() -> str:
     """Retrieve active pipeline adapter from environment or default."""
+    _load_server_dotenv()
     return os.getenv("POLYGEN_PIPELINE_ADAPTER", DEFAULT_PIPELINE_ADAPTER).strip().lower()
-

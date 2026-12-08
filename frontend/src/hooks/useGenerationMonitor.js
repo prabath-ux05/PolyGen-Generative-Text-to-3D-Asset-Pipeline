@@ -83,37 +83,25 @@ export function useGenerationMonitor({
 
   const finalizeCompletedJob = useCallback((jobObj) => {
     const resolved = validateAndResolveModelUrl(jobObj?.model_url)
+    const prev = currentJobRef.current
     const durationMs = computeGenerationDurationMs(
-      jobObj?.created_at,
+      jobObj?.created_at || prev?.created_at,
       jobObj?.updated_at,
       GenerationJobStatus.COMPLETED
     )
     const finalizedJob = {
+      ...prev,
       ...jobObj,
+      prompt: jobObj?.prompt || prev?.prompt,
+      output_format: jobObj?.output_format || prev?.output_format,
+      created_at: jobObj?.created_at || prev?.created_at,
       resolved_model_url: resolved.valid ? resolved.url : null,
       model_url_error: resolved.valid ? null : resolved.error,
       ...(typeof durationMs === 'number' ? { generationDurationMs: durationMs } : {}),
     }
 
-    setCurrentJob((prev) => {
-      const merged = {
-        ...prev,
-        ...finalizedJob,
-        prompt: finalizedJob.prompt || prev?.prompt,
-        output_format: finalizedJob.output_format || prev?.output_format,
-        created_at: finalizedJob.created_at || prev?.created_at,
-      }
-      const computedDuration = computeGenerationDurationMs(
-        merged.created_at,
-        merged.updated_at,
-        GenerationJobStatus.COMPLETED
-      )
-      if (typeof computedDuration === 'number') {
-        merged.generationDurationMs = computedDuration
-      }
-      syncSessionHistory(merged)
-      return merged
-    })
+    setCurrentJob(finalizedJob)
+    syncSessionHistory(finalizedJob)
 
     callbacksRef.current.onCompleted?.(finalizedJob)
 
@@ -313,20 +301,18 @@ export function useGenerationMonitor({
 
           setPollingNotice(null)
           setPollingError(null)
-          setCurrentJob((prev) => {
-            const expiredJob = {
-              ...prev,
-              job_id: prev?.job_id || jobId,
-              status: GenerationJobStatus.FAILED,
-              updated_at: new Date().toISOString(),
-              error_message: missingMsg,
-              jobMissing: true,
-              expired: true,
-              is_mock: false,
-            }
-            syncSessionHistory(expiredJob)
-            return expiredJob
-          })
+          const expiredJob = {
+            ...currentJobRef.current,
+            job_id: currentJobRef.current?.job_id || jobId,
+            status: GenerationJobStatus.FAILED,
+            updated_at: new Date().toISOString(),
+            error_message: missingMsg,
+            jobMissing: true,
+            expired: true,
+            is_mock: false,
+          }
+          setCurrentJob(expiredJob)
+          syncSessionHistory(expiredJob)
           callbacksRef.current.onJobMissing?.(jobId, missingMsg)
           callbacksRef.current.onToast?.({
             title: 'Job Not Found (Backend Restarted)',

@@ -5,7 +5,6 @@ import PromptInput from '../../components/PromptInput/PromptInput.jsx'
 import ModelViewer from '../../components/ModelViewer/ModelViewer.jsx'
 import GenerationStatusPanel from '../../components/GenerationStatus/GenerationStatusPanel.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-import { useAssets } from '../../context/AssetContext.jsx'
 import { useGenerationMonitor } from '../../hooks/useGenerationMonitor.js'
 import { validateAndResolveModelUrl } from '../../services/generationService.js'
 import { resolveAssetThumbnailInfo } from '../../utils/assetThumbnails.js'
@@ -13,13 +12,12 @@ import { pipelineStepsSvg } from '../../assets/visualAssets.js'
 import './CreateModel.css'
 
 const qualityOptions = ['Draft', 'Standard', 'High', 'Ultra']
-const formatOptions  = ['GLB', 'OBJ', 'FBX', 'STL']
+const formatOptions  = ['GLB']
 const styleOptions   = ['Realistic', 'Stylized', 'Low Poly', 'Sci-Fi', 'Fantasy']
 
 function CreateModel() {
   const location = useLocation()
   const { showToast } = useToast()
-  const { addAsset } = useAssets()
   const selectedTemplate = location.state?.template || null
   const passedAsset = location.state?.asset || null
 
@@ -62,44 +60,8 @@ function CreateModel() {
 
       setViewerExternalError(null)
       setActiveModelUrl(resolvedUrl)
-
-      const promptText = completedJob.prompt || 'Generated Model'
-      const thumbMeta = resolveAssetThumbnailInfo({ name: promptText, prompt: promptText })
-      const assetEntry = {
-        id: 'asset-' + Date.now(),
-        generationId: completedJob.job_id,
-        name: (promptText.length > 25 ? promptText.slice(0, 25) + '…' : promptText) + ' Model',
-        prompt: promptText,
-        status: 'completed',
-        createdAt: completedJob.created_at || new Date().toISOString(),
-        format: (completedJob.output_format || 'glb').toUpperCase(),
-        modelUrl: resolvedUrl,
-        thumbnailColor: thumbMeta.accentColor,
-        thumbnailUrl: thumbMeta.hasStaticImage ? thumbMeta.imageUrl : undefined,
-      }
-
-      if (completedJob.is_mock) {
-        assetEntry.meshMetadata = {
-          vertices: 12400,
-          faces: 21800,
-          dimensions: { x: '3.20m', y: '3.20m', z: '3.20m' },
-          polygonTarget: polyTarget,
-          submeshes: 1,
-          topology: 'Watertight Manifold',
-        }
-        assetEntry.textureInfo = {
-          hasTexture: true,
-          textureStatus: 'applied',
-          diffuseUrl: '/textures/crystal-diffuse.png',
-          resolution: '2048 × 2048',
-          textureMapType: 'Diffuse (Albedo PBR)',
-          format: 'PNG',
-        }
-      }
-
-      addAsset(assetEntry)
     },
-    [addAsset, polyTarget]
+    []
   )
 
   const {
@@ -127,6 +89,14 @@ function CreateModel() {
     await submitGenerationRequest(promptText, targetFormat)
   }
 
+  const effectiveCanDownload = Boolean(
+    canDownloadGenerated ||
+      (passedAsset?.isSessionJob &&
+        activeModelUrl &&
+        !passedAsset?.expired &&
+        !viewerExternalError)
+  )
+
   return (
     <div className="create-model-page">
       <div className="create-model-layout">
@@ -134,8 +104,8 @@ function CreateModel() {
         <div className="create-model-main">
           <div className="create-model-header">
             <div>
-              <h1 className="page-title">Create 3D Model</h1>
-              <p className="page-subtitle">Describe what you want to generate and configure the output settings.</p>
+              <h1 className="page-title">Create 3D Models with AI</h1>
+              <p className="page-subtitle">Describe what you want to generate, monitor live status, inspect in 3D, and download GLB.</p>
             </div>
             <span className="badge badge-purple">
               <Wand2 size={10} />
@@ -227,9 +197,18 @@ function CreateModel() {
                   : passedAsset?.name || 'Sample Crystal (Test GLB)'
               }
               height="480px"
-              canDownload={canDownloadGenerated}
+              canDownload={effectiveCanDownload}
               isDownloading={isDownloading}
-              onDownload={canDownloadGenerated ? downloadGeneratedAsset : null}
+              onDownload={
+                effectiveCanDownload
+                  ? () =>
+                      downloadGeneratedAsset(
+                        activeModelUrl,
+                        currentJob?.prompt || passedAsset?.prompt || passedAsset?.name,
+                        currentJob?.output_format || passedAsset?.format || 'glb'
+                      )
+                  : null
+              }
             />
           </div>
         </div>
@@ -243,7 +222,7 @@ function CreateModel() {
 
           <div className="create-config-notice">
             <Info size={12} />
-            <span>Settings are UI-only today. API integration in Day 2.</span>
+            <span>Backend pipeline accepts natural-language prompt and GLB output format; viewer/mesh options apply as studio preferences.</span>
           </div>
 
           {/* Quality */}

@@ -52,7 +52,7 @@ describe('GenerationService API Layer', () => {
   })
 
   describe('Backend URL and Asset URL helpers', () => {
-    it('resolves base URL with fallback to http://localhost:8000', () => {
+    it('resolves base URL with fallback to http://127.0.0.1:8000', () => {
       const baseUrl = getApiBaseUrl()
       expect(baseUrl).toBeDefined()
       expect(typeof baseUrl).toBe('string')

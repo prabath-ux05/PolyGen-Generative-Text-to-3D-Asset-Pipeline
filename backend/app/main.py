@@ -1,3 +1,5 @@
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -15,10 +17,13 @@ app = FastAPI(
     version=API_VERSION,
 )
 
-# Configure CORS for frontend integration (avoiding unrestricted wildcard with credentials)
+# Configure CORS for frontend integration (allowing any local Vite/React port while blocking external domains)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_cors_origins(),
+    allow_origin_regex=(
+        None if os.getenv("ALLOWED_ORIGINS") else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+    ),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS", "HEAD"],
     allow_headers=["*"],

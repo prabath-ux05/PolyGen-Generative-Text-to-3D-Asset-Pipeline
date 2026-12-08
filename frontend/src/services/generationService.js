@@ -107,7 +107,7 @@ export function getApiBaseUrl() {
   if (envUrl && typeof envUrl === 'string') {
     return envUrl.replace(/\/$/, '')
   }
-  return 'http://localhost:8000'
+  return 'http://127.0.0.1:8000'
 }
 
 /**
@@ -307,7 +307,11 @@ export async function downloadModelAsset({ modelUrl, prompt, jobId, format = 'gl
     link.click()
     document.body.removeChild(link)
   } finally {
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+    setTimeout(() => {
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }, 1000)
   }
 
   return {

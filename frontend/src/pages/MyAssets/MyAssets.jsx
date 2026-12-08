@@ -27,6 +27,12 @@ import { useToast } from '../../context/ToastContext.jsx'
 import AssetThumbnail from '../../components/AssetThumbnail/AssetThumbnail.jsx'
 import AssetInfoModal from './AssetInfoModal.jsx'
 import { libraryEmptyStageSvg } from '../../assets/visualAssets.js'
+import { resolveAssetThumbnailInfo } from '../../utils/assetThumbnails.js'
+import {
+  downloadModelAsset,
+  getGenerationStatus,
+  validateAndResolveModelUrl,
+} from '../../services/generationService.js'
 import DeleteConfirmModal from './DeleteConfirmModal.jsx'
 import RenameModal from './RenameModal.jsx'
 import './MyAssets.css'
@@ -34,6 +40,7 @@ import './MyAssets.css'
 const statusConfig = {
   completed: { label: 'Completed', icon: CheckCircle, badgeClass: 'badge-green', color: 'green' },
   processing: { label: 'Processing', icon: Loader, badgeClass: 'badge-yellow', color: 'yellow' },
+  pending: { label: 'Pending', icon: Clock, badgeClass: 'badge-purple', color: 'purple' },
   failed: { label: 'Failed', icon: XCircle, badgeClass: 'badge-red', color: 'red' },
 }
 
@@ -54,7 +61,70 @@ function MyAssets() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { showToast } = useToast()
-  const { assets, deleteAsset, renameAsset, resetToDefaults, clearAllAssets } = useAssets()
+  const {
+    assets,
+    sessionJobs,
+    markSessionJobExpired,
+    deleteAsset,
+    renameAsset,
+    resetToDefaults,
+    clearAllAssets,
+  } = useAssets()
+
+  const mappedSessionAssets = useMemo(() => {
+    return (sessionJobs || []).map((job) => {
+      const promptText = job.prompt || 'Untitled 3D Generation'
+      const thumbMeta = resolveAssetThumbnailInfo({ name: promptText, prompt: promptText })
+      const resolvedUrl =
+        job.status === 'completed' && !job.expired && !job.model_url_error
+          ? job.resolved_model_url || validateAndResolveModelUrl(job.model_url).url
+          : null
+      const normalizedStatus = job.expired
+        ? 'failed'
+        : job.status === 'pending'
+        ? 'pending'
+        : job.status || 'pending'
+
+      return {
+        id: `session-${job.job_id}`,
+        generationId: job.job_id,
+        job_id: job.job_id,
+        name: promptText.length > 36 ? `${promptText.slice(0, 36)}…` : promptText,
+        prompt: promptText,
+        status: normalizedStatus,
+        createdAt: job.created_at || new Date().toISOString(),
+        format: String(job.output_format || 'glb').toUpperCase(),
+        modelUrl: resolvedUrl,
+        resolved_model_url: resolvedUrl,
+        thumbnailColor: thumbMeta.accentColor,
+        errorMessage: job.expired
+          ? job.error_message || 'In-memory backend job expired or unavailable (HTTP 404).'
+          : job.error_message || job.model_url_error || null,
+        generationDurationMs: job.generationDurationMs ?? null,
+        isSessionJob: true,
+        expired: Boolean(job.expired),
+        meshMetadata: null,
+        textureInfo: {
+          hasTexture: job.status === 'completed' && !job.expired,
+          textureStatus:
+            job.status === 'completed' && !job.expired
+              ? 'applied'
+              : job.status === 'failed' || job.expired
+              ? 'missing'
+              : 'generating',
+          resolution: job.status === 'completed' ? 'Embedded PBR (GLB)' : 'Pending',
+          textureMapType: 'GLB PBR Material',
+          format: 'GLB',
+        },
+      }
+    })
+  }, [sessionJobs])
+
+  const allAssets = useMemo(() => {
+    const sessionIds = new Set(mappedSessionAssets.map((item) => item.generationId))
+    const dedupedLibrary = assets.filter((item) => !sessionIds.has(item.generationId))
+    return [...mappedSessionAssets, ...dedupedLibrary]
+  }, [mappedSessionAssets, assets])
 
   // State
   const [viewMode, setViewMode] = useState('grid') // 'grid' | 'list'
@@ -72,7 +142,7 @@ function MyAssets() {
 
   // Filtering & Sorting (Task 2)
   const filteredAssets = useMemo(() => {
-    let result = [...assets]
+    let result = [...allAssets]
 
     // Search by name OR prompt
     const q = searchVal.trim().toLowerCase()
@@ -124,10 +194,33 @@ function MyAssets() {
     })
 
     return result
-  }, [assets, searchVal, statusFilter, formatFilter, textureFilter, sortBy])
+  }, [allAssets, searchVal, statusFilter, formatFilter, textureFilter, sortBy])
 
   // Asset Actions (Task 3)
-  function handleOpenInViewer(asset) {
+  async function handleOpenInViewer(asset) {
+    if (asset.isSessionJob && asset.generationId) {
+      if (asset.expired || !asset.modelUrl) {
+        setSelectedAsset(asset)
+        return
+      }
+      const check = await getGenerationStatus(asset.generationId)
+      if (check?.notFound) {
+        markSessionJobExpired(asset.generationId, check.message)
+        showToast({
+          title: 'Generated Asset Expired',
+          message: 'Backend uses in-memory storage and no longer has this job (HTTP 404).',
+          type: 'warning',
+        })
+        return
+      }
+      const liveUrl =
+        validateAndResolveModelUrl(check?.data?.model_url).url || asset.modelUrl
+      navigate('/create', {
+        state: { asset: { ...asset, modelUrl: liveUrl, resolved_model_url: liveUrl } },
+      })
+      return
+    }
+
     if (asset.modelUrl) {
       navigate('/create', { state: { asset } })
     } else {
@@ -139,27 +232,54 @@ function MyAssets() {
     setSelectedAsset(asset)
   }
 
-  function handleDownload(asset) {
-    if (asset.modelUrl) {
-      const link = document.createElement('a')
-      link.href = asset.modelUrl
-      link.download = `${asset.name.toLowerCase().replace(/\s+/g, '-')}.${asset.format?.toLowerCase() || 'obj'}`
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-
-      showToast({
-        title: `Downloading ${asset.name}`,
-        message: `Saved as ${link.download}`,
-        type: 'success',
-      })
-    } else {
+  async function handleDownload(asset) {
+    if (!asset.modelUrl) {
       showToast({
         title: 'Download Unavailable',
-        message: `Asset "${asset.name}" has no synthesized model file yet.`,
+        message: `Asset "${asset.name}" has no generated model file yet.`,
         type: 'warning',
       })
+      return
     }
+
+    if (asset.isSessionJob || asset.modelUrl.includes('/api/v1/generations/')) {
+      try {
+        const result = await downloadModelAsset({
+          modelUrl: asset.modelUrl,
+          prompt: asset.prompt,
+          jobId: asset.generationId,
+          format: asset.format || 'glb',
+        })
+        showToast({
+          title: '3D Model Downloaded',
+          message: `Saved ${result.filename} (${Math.max(1, Math.round(result.sizeBytes / 1024))} KB)`,
+          type: 'success',
+        })
+      } catch (err) {
+        if (err.status === 404 && asset.isSessionJob && asset.generationId) {
+          markSessionJobExpired(asset.generationId, err.message)
+        }
+        showToast({
+          title: 'Download Failed',
+          message: err.message || 'Unable to download generated GLB asset.',
+          type: 'error',
+        })
+      }
+      return
+    }
+
+    const link = document.createElement('a')
+    link.href = asset.modelUrl
+    link.download = `${asset.name.toLowerCase().replace(/\s+/g, '-')}.${asset.format?.toLowerCase() || 'obj'}`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+
+    showToast({
+      title: `Downloading ${asset.name}`,
+      message: `Saved as ${link.download}`,
+      type: 'success',
+    })
   }
 
   function handleDeleteConfirmed(id) {
@@ -381,17 +501,17 @@ function MyAssets() {
       {/* ── Gallery Counter Summary ── */}
       <div className="my-assets-count-row">
         <span>
-          Showing <strong>{filteredAssets.length}</strong> of <strong>{assets.length}</strong> total assets
+          Showing <strong>{filteredAssets.length}</strong> of <strong>{allAssets.length}</strong> total assets
         </span>
-        {assets.length > 0 && (
+        {mappedSessionAssets.length > 0 && (
           <span className="asset-storage-hint">
-            3D models stored locally in WebGL memory
+            Session-generated models use in-memory backend storage (cleared on backend restart)
           </span>
         )}
       </div>
 
       {/* ── Asset Gallery Content (Task 1 & Task 6) ── */}
-      {assets.length === 0 ? (
+      {allAssets.length === 0 ? (
         /* Empty State: Library has 0 assets (Task 6) */
         <div className="assets-empty-hero card">
           <div className="empty-hero-illustration-wrap">
@@ -445,22 +565,32 @@ function MyAssets() {
                   asset={asset}
                   onClick={() => handleViewDetails(asset)}
                 >
-                  {asset.status === 'processing' && (
+                  {(asset.status === 'processing' || asset.status === 'pending') && (
                     <div className="asset-grid-thumb-overlay">
                       <Loader size={26} className="spin-icon text-accent" />
-                      <span>Generating…</span>
+                      <span>{asset.status === 'pending' ? 'Waiting in queue…' : 'Generating…'}</span>
                     </div>
                   )}
 
                   {/* Badges on Thumbnail */}
                   <div className="asset-grid-badges-top">
                     <span className={`badge ${status.badgeClass}`}>
-                      <StatusIcon size={10} className={asset.status === 'processing' ? 'spin-icon' : ''} />
+                      <StatusIcon
+                        size={10}
+                        className={asset.status === 'processing' ? 'spin-icon' : ''}
+                      />
                       {status.label}
                     </span>
-                    {asset.format !== '—' && (
-                      <span className="badge badge-purple">{asset.format}</span>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      {asset.isSessionJob && (
+                        <span className="badge badge-blue" title="Generated during this session (in-memory backend)">
+                          Session
+                        </span>
+                      )}
+                      {asset.format !== '—' && (
+                        <span className="badge badge-purple">{asset.format}</span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Texture pill */}
@@ -520,6 +650,8 @@ function MyAssets() {
                             <Eye size={13} />
                             View Details
                           </button>
+                      {!asset.isSessionJob && (
+                        <>
                           <button
                             type="button"
                             className="dropdown-item"
@@ -528,16 +660,20 @@ function MyAssets() {
                             <Edit2 size={13} />
                             Rename Asset
                           </button>
-                          {asset.status === 'completed' && (
-                            <button
-                              type="button"
-                              className="dropdown-item"
-                              onClick={() => handleDownload(asset)}
-                            >
-                              <Download size={13} />
-                              Download Model
-                            </button>
-                          )}
+                        </>
+                      )}
+                      {asset.status === 'completed' && asset.modelUrl && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => handleDownload(asset)}
+                        >
+                          <Download size={13} />
+                          Download Model
+                        </button>
+                      )}
+                      {!asset.isSessionJob && (
+                        <>
                           <div className="dropdown-divider" />
                           <button
                             type="button"
@@ -547,6 +683,8 @@ function MyAssets() {
                             <Trash2 size={13} />
                             Delete Asset
                           </button>
+                        </>
+                      )}
                         </div>
                       )}
                     </div>
@@ -589,16 +727,27 @@ function MyAssets() {
                         <Eye size={12} />
                         Details
                       </button>
-                      {asset.status === 'completed' && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-xs"
-                          onClick={() => handleOpenInViewer(asset)}
-                          title="Open in Studio 3D Viewer"
-                        >
-                          <Box size={12} />
-                          3D
-                        </button>
+                      {asset.status === 'completed' && asset.modelUrl && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => handleOpenInViewer(asset)}
+                            title="Open in Studio 3D Viewer"
+                          >
+                            <Box size={12} />
+                            3D
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-xs"
+                            onClick={() => handleDownload(asset)}
+                            title={`Download ${asset.format || 'GLB'}`}
+                            aria-label={`Download ${asset.name}`}
+                          >
+                            <Download size={12} />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -692,7 +841,7 @@ function MyAssets() {
                         >
                           <Eye size={13} />
                         </button>
-                        {asset.status === 'completed' && (
+                        {asset.status === 'completed' && asset.modelUrl && (
                           <button
                             type="button"
                             className="btn btn-ghost btn-icon btn-xs"
@@ -702,14 +851,16 @@ function MyAssets() {
                             <Download size={13} />
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon btn-xs text-red"
-                          onClick={() => setAssetToDelete(asset)}
-                          title="Delete Asset"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        {!asset.isSessionJob && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon btn-xs text-red"
+                            onClick={() => setAssetToDelete(asset)}
+                            title="Delete Asset"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

@@ -3,21 +3,23 @@
 fastapi
 uvicorn
 httpx
+httpx2
 
 # Testing
 pytest
 
 # Core processing & geometry (Mesh & Texture Engine)
-numpy==1.26.4
-trimesh==5.2.1
+numpy>=1.26.4
+trimesh>=4.0.0,<6.0.0
 scipy
 Pillow
+python-dotenv
 
-# PyTorch CPU
-torch==2.14.1
-torchvision==0.29.1
+# PyTorch / Neural Inference (Optional for neural adapter)
+torch>=2.1.0
+torchvision>=0.16.0
 
-# Shap-E dependencies
+# Shap-E & AI Texture dependencies (Optional for neural inference)
 blobfile
 fire
 humanize
@@ -25,12 +27,8 @@ requests
 tqdm
 matplotlib
 scikit-image
-
-# OpenAI CLIP
-git+https://github.com/openai/CLIP.git
-
-# AI Texture Generation (Hugging Face)
 huggingface_hub
-python-dotenv
-
 fast-simplification>=0.2.0
+
+# OpenAI CLIP (Install when enabling neural inference):
+# git+https://github.com/openai/CLIP.git
