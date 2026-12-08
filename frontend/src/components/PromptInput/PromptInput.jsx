@@ -85,7 +85,7 @@ function PromptInput({ onGenerate, isProcessing = false, defaultFormat = 'glb' }
           <textarea
             ref={textareaRef}
             className="prompt-textarea"
-            placeholder="Describe the 3D model you want to create (e.g. materials, shape, lighting, details)…"
+            placeholder="Describe the 3D model you want to create..."
             value={prompt}
             onChange={(e) => {
               setPrompt(e.target.value)
@@ -188,7 +188,7 @@ function PromptInput({ onGenerate, isProcessing = false, defaultFormat = 'glb' }
             ) : (
               <>
                 <Sparkles size={16} />
-                <span>Generate 3D</span>
+                <span>Generate 3D Model</span>
                 <ArrowRight size={16} />
               </>
             )}

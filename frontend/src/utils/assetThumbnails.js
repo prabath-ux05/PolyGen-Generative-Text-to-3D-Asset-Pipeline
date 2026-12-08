@@ -11,7 +11,7 @@ const THUMBNAIL_CATEGORIES = [
     label: 'Medieval Architecture',
     imageUrl: '/thumbnails/castle.jpg',
     accentColor: '#7c5cfc',
-    keywords: ['castle', 'fortress', 'citadel', 'medieval', 'drawbridge', 'keep', 'turret'],
+    keywords: ['castle', 'fortress', 'citadel', 'medieval', 'drawbridge', 'keep', 'turret', 'architectural', 'building'],
   },
   {
     category: 'spaceship',

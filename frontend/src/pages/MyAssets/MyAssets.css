@@ -662,6 +662,12 @@
   justify-content: center;
 }
 
+.badge-blue {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
 .empty-hero-illustration-wrap {
   width: 220px;
   border-radius: var(--radius-lg, 14px);

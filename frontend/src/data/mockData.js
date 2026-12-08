@@ -108,14 +108,15 @@ export const mockRecentAssets = [
   },
 ]
 
-// [MOCK] Example prompt suggestions (Day 2 requirements)
+// [MOCK] Example prompt suggestions
 export const promptSuggestions = [
-  'A futuristic sports car.',
-  'A medieval castle.',
-  'A low-poly tree.',
+  'A futuristic spaceship.',
+  'A medieval fantasy castle.',
+  'A realistic sports car.',
+  'A humanoid robot.',
   'A modern office chair.',
-  'A realistic robot.',
   'A fantasy dragon.',
+  'A detailed architectural building.',
 ]
 
 // [MOCK] Generation history
