@@ -57,6 +57,7 @@ class TextTo3DGenerator:
         mesh_validator: Optional[MeshValidator] = None,
         error_handler: Optional[ErrorHandler] = None,
         config: Optional[GenerationConfig] = None,
+        inference_adapter=None,
     ):
         self.config = config or GenerationConfig.from_env()
         self.model_manager = model_manager or ModelManager(
@@ -86,6 +87,7 @@ class TextTo3DGenerator:
             else self.config.metadata_dir
         )
         self.generation_fn = generation_fn
+        self.inference_adapter = inference_adapter
 
     def generate(
         self,
@@ -115,24 +117,31 @@ class TextTo3DGenerator:
                 ModelStatus.LOADING,
             )
 
-            stage = "model_loading"
-            components = self.model_loader.load_components()
-
-            stage = "model_inference"
             generator_function = generation_fn or self.generation_fn
 
-            if generator_function is None:
-                raise GenerationError(
-                    "No generation function configured. "
-                    "Provide a Shap-E inference adapter.",
-                    code=ErrorCode.CONFIGURATION_ERROR,
-                    stage="configuration",
+            if generator_function is None and self.inference_adapter is not None:
+                stage = "model_inference"
+                mesh = self.inference_adapter.generate_mesh(
+                    processed.cleaned_prompt
                 )
+            else:
+                stage = "model_loading"
+                components = self.model_loader.load_components()
 
-            mesh = generator_function(
-                processed.cleaned_prompt,
-                components,
-            )
+                stage = "model_inference"
+
+                if generator_function is None:
+                    raise GenerationError(
+                        "No generation function configured. "
+                        "Provide a Shap-E inference adapter.",
+                        code=ErrorCode.CONFIGURATION_ERROR,
+                        stage="configuration",
+                    )
+
+                mesh = generator_function(
+                    processed.cleaned_prompt,
+                    components,
+                )
 
             stage = "mesh_validation"
             validation = self.mesh_validator.validate_or_raise(mesh)

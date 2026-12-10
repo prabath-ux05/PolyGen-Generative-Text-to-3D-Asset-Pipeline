@@ -291,3 +291,77 @@ def test_missing_generation_adapter_has_configuration_code(tmp_path):
         generator.generate("A wooden chair")
 
     assert captured.value.code == ErrorCode.CONFIGURATION_ERROR
+
+
+def test_inference_adapter_generates_mesh_without_old_loader(tmp_path):
+    class FakeInferenceAdapter:
+        def __init__(self):
+            self.received_prompt = None
+
+        def generate_mesh(self, prompt):
+            self.received_prompt = prompt
+            return trimesh.creation.box()
+
+    loader = FakeModelLoader()
+    adapter = FakeInferenceAdapter()
+    manager = ModelManager(device="cpu")
+
+    generator = TextTo3DGenerator(
+        model_manager=manager,
+        model_loader=loader,
+        exporter=MeshExporter(tmp_path / "generated"),
+        metadata_directory=tmp_path / "metadata",
+        inference_adapter=adapter,
+    )
+
+    result = generator.generate("  A wooden chair  ")
+
+    assert result.output_path.exists()
+    assert adapter.received_prompt == "A wooden chair"
+    assert loader.loaded is False
+    assert manager.get_status("shap-e") == ModelStatus.READY
+
+
+def test_inference_adapter_failure_is_handled(tmp_path):
+    class FailingInferenceAdapter:
+        def generate_mesh(self, prompt):
+            raise RuntimeError("Shap-E inference failed")
+
+    manager = ModelManager(device="cpu")
+
+    generator = TextTo3DGenerator(
+        model_manager=manager,
+        model_loader=FakeModelLoader(),
+        exporter=MeshExporter(tmp_path / "generated"),
+        metadata_directory=tmp_path / "metadata",
+        inference_adapter=FailingInferenceAdapter(),
+    )
+
+    with pytest.raises(GenerationError) as captured:
+        generator.generate("A wooden chair")
+
+    assert captured.value.code.value == "inference_failed"
+    assert manager.get_status("shap-e") == ModelStatus.FAILED
+
+
+def test_explicit_generation_function_takes_priority_over_adapter(tmp_path):
+    class FakeInferenceAdapter:
+        def generate_mesh(self, prompt):
+            raise AssertionError("Adapter should not be called")
+
+    loader = FakeModelLoader()
+    generator = TextTo3DGenerator(
+        model_manager=ModelManager(device="cpu"),
+        model_loader=loader,
+        exporter=MeshExporter(tmp_path / "generated"),
+        metadata_directory=tmp_path / "metadata",
+        inference_adapter=FakeInferenceAdapter(),
+    )
+
+    result = generator.generate(
+        "A wooden chair",
+        generation_fn=lambda prompt, components: trimesh.creation.box(),
+    )
+
+    assert result.output_path.exists()
+    assert loader.loaded is True
