@@ -1,5 +1,7 @@
 ﻿"""Shap-E text-to-3D inference adapter."""
 
+import math
+import os
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -28,12 +30,99 @@ class ShapEInferenceConfig:
     def __post_init__(self):
         if self.batch_size < 1:
             raise ValueError("batch_size must be at least 1")
+
         if self.karras_steps < 1:
             raise ValueError("karras_steps must be at least 1")
+
+        numeric_values = {
+            "guidance_scale": self.guidance_scale,
+            "sigma_min": self.sigma_min,
+            "sigma_max": self.sigma_max,
+            "s_churn": self.s_churn,
+        }
+
+        for name, value in numeric_values.items():
+            if not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number")
+
         if self.guidance_scale <= 0:
             raise ValueError("guidance_scale must be positive")
+
         if self.sigma_min <= 0 or self.sigma_max <= self.sigma_min:
             raise ValueError("Invalid sigma range")
+
+        if self.s_churn < 0:
+            raise ValueError("s_churn cannot be negative")
+
+        if self.device is not None:
+            self.device = self.device.strip().lower() or None
+
+    @staticmethod
+    def _read_bool(name: str, default: bool) -> bool:
+        raw = os.getenv(name)
+
+        if raw is None:
+            return default
+
+        value = raw.strip().lower()
+
+        if value in {"1", "true", "yes", "on"}:
+            return True
+
+        if value in {"0", "false", "no", "off"}:
+            return False
+
+        raise ValueError(f"{name} must be a valid boolean")
+
+    @classmethod
+    def from_env(cls):
+        """Create Shap-E settings from POLYGEN_SHAPE_E_* variables."""
+
+        raw_device = os.getenv("POLYGEN_SHAPE_E_DEVICE", "").strip()
+
+        return cls(
+            device=raw_device or None,
+            batch_size=int(os.getenv("POLYGEN_SHAPE_E_BATCH_SIZE", "1")),
+            guidance_scale=float(
+                os.getenv("POLYGEN_SHAPE_E_GUIDANCE_SCALE", "15.0")
+            ),
+            karras_steps=int(
+                os.getenv("POLYGEN_SHAPE_E_KARRAS_STEPS", "16")
+            ),
+            sigma_min=float(
+                os.getenv("POLYGEN_SHAPE_E_SIGMA_MIN", "0.001")
+            ),
+            sigma_max=float(
+                os.getenv("POLYGEN_SHAPE_E_SIGMA_MAX", "160.0")
+            ),
+            use_karras=cls._read_bool(
+                "POLYGEN_SHAPE_E_USE_KARRAS", True
+            ),
+            clip_denoised=cls._read_bool(
+                "POLYGEN_SHAPE_E_CLIP_DENOISED", True
+            ),
+            progress=cls._read_bool(
+                "POLYGEN_SHAPE_E_PROGRESS", False
+            ),
+            s_churn=float(
+                os.getenv("POLYGEN_SHAPE_E_S_CHURN", "0.0")
+            ),
+        )
+
+    def to_dict(self):
+        """Return JSON-friendly inference settings."""
+        return {
+            "device": self.device or "auto",
+            "batch_size": self.batch_size,
+            "guidance_scale": self.guidance_scale,
+            "karras_steps": self.karras_steps,
+            "sigma_min": self.sigma_min,
+            "sigma_max": self.sigma_max,
+            "use_karras": self.use_karras,
+            "clip_denoised": self.clip_denoised,
+            "progress": self.progress,
+            "s_churn": self.s_churn,
+        }
 
 
 @dataclass

@@ -61,3 +61,35 @@ caching, prompt handling, latent sampling, decoding, and unloading.
 
 Passing these tests does not prove that real Shap-E inference works.
 A separate test with the installed package and model weights is required.
+
+
+## Environment-based configuration
+
+The adapter also supports loading settings from environment variables:
+
+```python
+from ai_generation.shap_e_adapter import ShapEInferenceConfig
+
+config = ShapEInferenceConfig.from_env()
+adapter = ShapEInferenceAdapter(config=config)
+```
+
+Supported variables:
+
+| Variable | Default |
+|---|---:|
+| POLYGEN_SHAPE_E_DEVICE | auto |
+| POLYGEN_SHAPE_E_BATCH_SIZE | 1 |
+| POLYGEN_SHAPE_E_GUIDANCE_SCALE | 15.0 |
+| POLYGEN_SHAPE_E_KARRAS_STEPS | 16 |
+| POLYGEN_SHAPE_E_SIGMA_MIN | 0.001 |
+| POLYGEN_SHAPE_E_SIGMA_MAX | 160.0 |
+| POLYGEN_SHAPE_E_USE_KARRAS | true |
+| POLYGEN_SHAPE_E_CLIP_DENOISED | true |
+| POLYGEN_SHAPE_E_PROGRESS | false |
+| POLYGEN_SHAPE_E_S_CHURN | 0.0 |
+
+Boolean values accept true/false, yes/no, on/off, and 1/0.
+Invalid values and invalid numeric ranges raise ValueError.
+
+Use `config.to_dict()` to inspect the active settings.

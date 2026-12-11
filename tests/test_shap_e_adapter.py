@@ -142,3 +142,81 @@ def test_empty_latents_raise_error(fake_backend):
 
     with pytest.raises(ShapEInferenceError):
         adapter.generate_mesh("A small table")
+
+
+def test_config_rejects_invalid_guidance_scale():
+    with pytest.raises(ValueError):
+        ShapEInferenceConfig(guidance_scale=0)
+
+
+def test_config_rejects_invalid_sigma_range():
+    with pytest.raises(ValueError):
+        ShapEInferenceConfig(sigma_min=10, sigma_max=5)
+
+
+def test_config_rejects_negative_s_churn():
+    with pytest.raises(ValueError):
+        ShapEInferenceConfig(s_churn=-1)
+
+
+def test_config_rejects_non_finite_values():
+    with pytest.raises(ValueError):
+        ShapEInferenceConfig(guidance_scale=float("inf"))
+
+
+def test_config_loads_values_from_environment(monkeypatch):
+    monkeypatch.setenv("POLYGEN_SHAPE_E_DEVICE", "cpu")
+    monkeypatch.setenv("POLYGEN_SHAPE_E_BATCH_SIZE", "2")
+    monkeypatch.setenv("POLYGEN_SHAPE_E_GUIDANCE_SCALE", "12.5")
+    monkeypatch.setenv("POLYGEN_SHAPE_E_KARRAS_STEPS", "24")
+    monkeypatch.setenv("POLYGEN_SHAPE_E_PROGRESS", "true")
+    monkeypatch.setenv("POLYGEN_SHAPE_E_USE_KARRAS", "false")
+
+    config = ShapEInferenceConfig.from_env()
+
+    assert config.device == "cpu"
+    assert config.batch_size == 2
+    assert config.guidance_scale == 12.5
+    assert config.karras_steps == 24
+    assert config.progress is True
+    assert config.use_karras is False
+
+
+def test_config_uses_defaults_when_environment_is_missing(monkeypatch):
+    for name in (
+        "POLYGEN_SHAPE_E_DEVICE",
+        "POLYGEN_SHAPE_E_BATCH_SIZE",
+        "POLYGEN_SHAPE_E_GUIDANCE_SCALE",
+        "POLYGEN_SHAPE_E_KARRAS_STEPS",
+        "POLYGEN_SHAPE_E_SIGMA_MIN",
+        "POLYGEN_SHAPE_E_SIGMA_MAX",
+        "POLYGEN_SHAPE_E_USE_KARRAS",
+        "POLYGEN_SHAPE_E_CLIP_DENOISED",
+        "POLYGEN_SHAPE_E_PROGRESS",
+        "POLYGEN_SHAPE_E_S_CHURN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    config = ShapEInferenceConfig.from_env()
+
+    assert config.batch_size == 1
+    assert config.karras_steps == 16
+    assert config.device is None
+    assert config.progress is False
+
+
+def test_config_rejects_invalid_environment_boolean(monkeypatch):
+    monkeypatch.setenv("POLYGEN_SHAPE_E_PROGRESS", "sometimes")
+
+    with pytest.raises(ValueError):
+        ShapEInferenceConfig.from_env()
+
+
+def test_config_to_dict_returns_settings():
+    config = ShapEInferenceConfig(device="cpu", batch_size=2)
+
+    data = config.to_dict()
+
+    assert data["device"] == "cpu"
+    assert data["batch_size"] == 2
+    assert data["karras_steps"] == 16
