@@ -8,6 +8,7 @@ from ai_generation.prompt_processor import PromptValidationError
 from ai_generation.models.model_loader import ModelLoadError
 from ai_generation.generation_validator import MeshValidationError
 from ai_generation.exporter import MeshExportError
+from ai_generation.asset_integrity import ExportIntegrityError
 from ai_generation.generation_metadata import MetadataError
 
 
@@ -20,6 +21,7 @@ class ErrorCode(str, Enum):
     INFERENCE_FAILED = "inference_failed"
     INVALID_MESH = "invalid_mesh"
     EXPORT_FAILED = "export_failed"
+    EXPORT_INTEGRITY_FAILED = "export_integrity_failed"
     METADATA_FAILED = "metadata_failed"
     CONFIGURATION_ERROR = "configuration_error"
     UNEXPECTED_ERROR = "unexpected_error"
@@ -83,6 +85,12 @@ class ErrorHandler:
             MeshExportError,
             ErrorCode.EXPORT_FAILED,
             "The mesh could not be exported",
+            False,
+        ),
+        (
+            ExportIntegrityError,
+            ErrorCode.EXPORT_INTEGRITY_FAILED,
+            "The exported 3D asset failed integrity checking",
             False,
         ),
         (

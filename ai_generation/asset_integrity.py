@@ -24,6 +24,15 @@ class ExportIntegrityReport:
         return data
 
 
+class ExportIntegrityError(RuntimeError):
+    """Raised when an exported 3D asset fails integrity checking."""
+
+    def __init__(self, report):
+        self.report = report
+        details = "; ".join(report.errors) or "Unknown integrity failure"
+        super().__init__(f"Exported asset failed integrity checking: {details}")
+
+
 class ExportIntegrityChecker:
     """
     Checks exported OBJ and GLB files by loading them again

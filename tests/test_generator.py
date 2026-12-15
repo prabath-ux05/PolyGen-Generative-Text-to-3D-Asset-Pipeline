@@ -365,3 +365,84 @@ def test_explicit_generation_function_takes_priority_over_adapter(tmp_path):
 
     assert result.output_path.exists()
     assert loader.loaded is True
+
+# ============================================================
+# DAY 18 - EXPORT INTEGRITY PIPELINE INTEGRATION
+# ============================================================
+
+def test_generation_result_contains_export_integrity(setup_generator):
+    generator, _, _, _ = setup_generator
+
+    result = generator.generate("A wooden chair")
+
+    assert result.export_integrity.valid is True
+    assert result.export_integrity.vertex_count > 0
+    assert result.export_integrity.face_count > 0
+    assert result.export_integrity.file_size_bytes > 0
+
+    data = result.to_dict()
+
+    assert "export_integrity" in data
+    assert data["export_integrity"]["valid"] is True
+
+
+def test_glb_generation_contains_export_integrity(setup_generator):
+    generator, _, _, _ = setup_generator
+
+    result = generator.generate(
+        "A modern table",
+        file_format="glb",
+    )
+
+    assert result.export_integrity.valid is True
+    assert result.export_integrity.file_format == ".glb"
+
+
+def test_invalid_export_integrity_returns_structured_error(tmp_path):
+    from ai_generation.error_handler import ErrorCode
+    from ai_generation.exporter import MeshExporter
+
+    class CorruptExporter:
+        def export(self, mesh, file_format=None, filename=None):
+            path = tmp_path / "corrupted.obj"
+            path.write_text(
+                "this is not a valid OBJ mesh",
+                encoding="utf-8",
+            )
+            return path
+
+    generator = TextTo3DGenerator(
+        model_manager=ModelManager(device="cpu"),
+        model_loader=FakeModelLoader(),
+        exporter=CorruptExporter(),
+        metadata_directory=tmp_path / "metadata",
+        generation_fn=lambda prompt, components: trimesh.creation.box(),
+    )
+
+    with pytest.raises(GenerationError) as captured:
+        generator.generate("A wooden chair")
+
+    assert captured.value.code == ErrorCode.EXPORT_INTEGRITY_FAILED
+    assert captured.value.stage == "export_integrity_check"
+
+
+def test_integrity_checker_runs_after_export(setup_generator):
+    generator, _, _, _ = setup_generator
+    calls = []
+
+    class TrackingChecker:
+        def __init__(self):
+            from ai_generation.asset_integrity import ExportIntegrityChecker
+            self.checker = ExportIntegrityChecker()
+
+        def check(self, file_path):
+            calls.append(file_path)
+            return self.checker.check(file_path)
+
+    generator.export_integrity_checker = TrackingChecker()
+
+    result = generator.generate("A wooden chair")
+
+    assert len(calls) == 1
+    assert calls[0] == result.output_path
+    assert result.export_integrity.valid is True

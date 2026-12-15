@@ -8,6 +8,10 @@ from ai_generation.model_manager import ModelManager, ModelStatus
 from ai_generation.models.model_loader import ShapEModelLoader
 from ai_generation.prompt_processor import PromptProcessor
 from ai_generation.exporter import MeshExporter
+from ai_generation.asset_integrity import (
+    ExportIntegrityChecker,
+    ExportIntegrityError,
+)
 from ai_generation.generation_metadata import GenerationMetadata
 from ai_generation.performance_monitor import PerformanceMonitor
 from ai_generation.generation_validator import MeshValidator
@@ -28,6 +32,7 @@ class GenerationResult:
     performance: object
     processed_prompt: object
     validation: object
+    export_integrity: object
 
     def to_dict(self):
         """Convert the generation result into a dictionary."""
@@ -37,6 +42,7 @@ class GenerationResult:
             "performance": self.performance.to_dict(),
             "processed_prompt": self.processed_prompt.to_dict(),
             "validation": self.validation.to_dict(),
+            "export_integrity": self.export_integrity.to_dict(),
         }
 
 
@@ -58,6 +64,7 @@ class TextTo3DGenerator:
         error_handler: Optional[ErrorHandler] = None,
         config: Optional[GenerationConfig] = None,
         inference_adapter=None,
+        export_integrity_checker=None,
     ):
         self.config = config or GenerationConfig.from_env()
         self.model_manager = model_manager or ModelManager(
@@ -88,6 +95,9 @@ class TextTo3DGenerator:
         )
         self.generation_fn = generation_fn
         self.inference_adapter = inference_adapter
+        self.export_integrity_checker = (
+            export_integrity_checker or ExportIntegrityChecker()
+        )
 
     def generate(
         self,
@@ -153,6 +163,14 @@ class TextTo3DGenerator:
                 filename=filename,
             )
 
+            stage = "export_integrity_check"
+            export_integrity = self.export_integrity_checker.check(
+                output_path
+            )
+
+            if not export_integrity.valid:
+                raise ExportIntegrityError(export_integrity)
+
             stage = "model_status_update"
             self.model_manager.update_status(
                 self.MODEL_NAME,
@@ -176,6 +194,7 @@ class TextTo3DGenerator:
                     "character_count": processed.character_count,
                     "performance": metrics.to_dict(),
                     "validation": validation.to_dict(),
+                    "export_integrity": export_integrity.to_dict(),
                 },
             )
 
@@ -188,6 +207,7 @@ class TextTo3DGenerator:
                 performance=metrics,
                 processed_prompt=processed,
                 validation=validation,
+                export_integrity=export_integrity,
             )
 
         except Exception as exc:
