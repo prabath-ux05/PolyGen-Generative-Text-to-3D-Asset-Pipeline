@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 120" width="640" height="120" fill="none">
+  <rect width="640" height="120" rx="14" fill="#0f1422" />
+  <rect x="0.5" y="0.5" width="639" height="119" rx="13.5" stroke="#ffffff" stroke-opacity="0.08" />
+  <!-- Stage 1: Prompt -->
+  <rect x="20" y="22" width="164" height="76" rx="10" fill="#161c30" stroke="#7c5cfc" stroke-opacity="0.45" />
+  <rect x="34" y="38" width="64" height="8" rx="4" fill="#a78bfa" fill-opacity="0.85" />
+  <rect x="34" y="54" width="132" height="6" rx="3" fill="#94a3b8" fill-opacity="0.45" />
+  <rect x="34" y="66" width="96" height="6" rx="3" fill="#94a3b8" fill-opacity="0.3" />
+  <circle cx="162" cy="78" r="8" fill="#7c5cfc" fill-opacity="0.25" stroke="#a78bfa" stroke-width="1.4" />
+  <!-- Arrow 1 -->
+  <path d="M196 60h32m-6-5l6 5-6 5" stroke="#818cf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Stage 2: Mesh + UV -->
+  <rect x="238" y="22" width="164" height="76" rx="10" fill="#161c30" stroke="#38bdf8" stroke-opacity="0.45" />
+  <polygon points="320,34 344,48 344,74 320,88 296,74 296,48" fill="#38bdf8" fill-opacity="0.16" stroke="#38bdf8" stroke-width="1.8" />
+  <path d="M320 34v27m0 0l24-13m-24 13L296 48m24 13v27" stroke="#38bdf8" stroke-width="1.4" />
+  <!-- Arrow 2 -->
+  <path d="M414 60h32m-6-5l6 5-6 5" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Stage 3: GLB Render -->
+  <rect x="456" y="22" width="164" height="76" rx="10" fill="#161c30" stroke="#22c55e" stroke-opacity="0.45" />
+  <polygon points="510,36 534,50 534,74 510,88 486,74 486,50" fill="#22c55e" fill-opacity="0.22" stroke="#34d399" stroke-width="1.8" />
+  <rect x="550" y="42" width="54" height="7" rx="3.5" fill="#34d399" fill-opacity="0.8" />
+  <rect x="550" y="56" width="44" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.45" />
+  <rect x="550" y="67" width="38" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.3" />
+</svg>

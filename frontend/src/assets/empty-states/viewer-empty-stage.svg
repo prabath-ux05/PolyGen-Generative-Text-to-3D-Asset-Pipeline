@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 180" width="280" height="180" fill="none">
+  <defs>
+    <radialGradient id="stageGlow" cx="50%" cy="48%" r="52%">
+      <stop offset="0%" stop-color="#7c5cfc" stop-opacity="0.32" />
+      <stop offset="60%" stop-color="#5b8def" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#0b0f19" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="meshStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#a78bfa" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+  </defs>
+  <rect width="280" height="180" rx="14" fill="#0b0f19" />
+  <rect width="280" height="180" rx="14" fill="url(#stageGlow)" />
+  <!-- Perspective floor grid -->
+  <g stroke="#ffffff" stroke-opacity="0.08" stroke-width="1">
+    <path d="M36 144h208M52 128h176M68 114h144M84 102h112" />
+    <path d="M140 96v56M104 98L68 152M176 98l36 54M122 97L102 152M158 97l20 55" />
+  </g>
+  <!-- Circular turntable shadow -->
+  <ellipse cx="140" cy="136" rx="54" ry="12" fill="#7c5cfc" fill-opacity="0.2" stroke="#7c5cfc" stroke-opacity="0.35" stroke-width="1.2" />
+  <!-- Floating faceted 3D wireframe polyhedron -->
+  <g stroke="url(#meshStroke)" stroke-width="2" stroke-linejoin="round">
+    <polygon points="140,34 182,58 182,102 140,126 98,102 98,58" fill="#7c5cfc" fill-opacity="0.14" />
+    <path d="M140 34v46m0 0l42-22m-42 22L98 58m42 22v46" />
+    <path d="M98 58l42 12 42-12M98 102l42-22 42 22" stroke-opacity="0.6" stroke-dasharray="3 3" />
+  </g>
+  <!-- Vertex nodes -->
+  <g fill="#c4b5fd">
+    <circle cx="140" cy="34" r="3" />
+    <circle cx="182" cy="58" r="2.8" />
+    <circle cx="98" cy="58" r="2.8" />
+    <circle cx="140" cy="80" r="3.2" fill="#38bdf8" />
+    <circle cx="140" cy="126" r="2.8" />
+  </g>
+  <!-- Orbit axis indicator -->
+  <g stroke-width="1.6" stroke-linecap="round">
+    <path d="M44 150v-18" stroke="#22c55e" />
+    <path d="M44 150h18" stroke="#ef4444" />
+    <path d="M44 150l-10 8" stroke="#38bdf8" />
+  </g>
+</svg>

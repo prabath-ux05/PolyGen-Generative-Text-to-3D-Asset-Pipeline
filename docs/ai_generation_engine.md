@@ -1,4 +1,4 @@
-﻿# PolyGen AI Generation Engine
+# PolyGen AI Generation Engine
 
 ## Overview
 
@@ -31,6 +31,11 @@ The engine reads optional environment variables:
 | `POLYGEN_MIN_PROMPT_LENGTH` | `3` | Minimum prompt length |
 | `POLYGEN_MAX_PROMPT_LENGTH` | `500` | Maximum prompt length |
 | `POLYGEN_DEVICE` | `auto` | `auto`, `cpu`, or `cuda` |
+| `POLYGEN_SHAP_E_DEVICE` | `auto` | Shap-E compute device (`cpu`, `cuda`, `cuda:X`) |
+| `POLYGEN_SHAP_E_STEPS` | `64` | Karras diffusion sampling steps (positive int; ~21.55 min on 4GB RTX 2050) |
+| `POLYGEN_SHAP_E_GUIDANCE_SCALE` | `15.0` | Classifier-free guidance scale (float >= 0.0) |
+| `POLYGEN_SHAP_E_AUTO_UNLOAD` | `false` | Auto-release GPU VRAM after generation (`true`/`false`) |
+| `SHAP_E_CACHE_DIR` | `~/.cache/shap_e` | Shap-E model weights cache directory |
 
 Example PowerShell configuration:
 
@@ -64,3 +69,8 @@ python -m pytest -q
 
 The end-to-end tests use a synthetic mesh. Passing them verifies the
 pipeline integration, not the quality or performance of real Shap-E inference.
+
+## Real Neural Inference & Hardware Validation
+
+For empirical validation results on local GPU hardware (NVIDIA RTX 2050 4GB), memory profiling, and real mesh GLB delivery, see [Real Neural Inference & GLB Asset Pipeline Validation](real_neural_inference_and_glb_pipeline.md).
+

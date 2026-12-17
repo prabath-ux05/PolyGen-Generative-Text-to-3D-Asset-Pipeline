@@ -1,0 +1,51 @@
+{
+    "benchmark": "PolyGen Mesh Processing",
+    "mesh_vertices": 642,
+    "mesh_faces": 1280,
+    "texture_resolution": "512x512",
+    "results": [
+        {
+            "operation": "mesh_inspection",
+            "success": true,
+            "elapsed_seconds": 0.01346,
+            "peak_python_memory_mb": 0.9579,
+            "error": null
+        },
+        {
+            "operation": "mesh_repair",
+            "success": true,
+            "elapsed_seconds": 0.003628,
+            "peak_python_memory_mb": 0.6744,
+            "error": null
+        },
+        {
+            "operation": "mesh_optimization",
+            "success": true,
+            "elapsed_seconds": 0.043761,
+            "peak_python_memory_mb": 1.8222,
+            "error": null
+        },
+        {
+            "operation": "uv_generation",
+            "success": true,
+            "elapsed_seconds": 0.12069,
+            "peak_python_memory_mb": 0.4577,
+            "error": null
+        },
+        {
+            "operation": "texture_application",
+            "success": true,
+            "elapsed_seconds": 0.009675,
+            "peak_python_memory_mb": 0.3207,
+            "error": null
+        },
+        {
+            "operation": "glb_export",
+            "success": true,
+            "elapsed_seconds": 0.025645,
+            "peak_python_memory_mb": 2.082,
+            "error": null
+        }
+    ],
+    "all_operations_successful": true
+}
