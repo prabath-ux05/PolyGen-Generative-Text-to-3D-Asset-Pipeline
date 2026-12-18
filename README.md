@@ -1,4 +1,3 @@
-
 # PolyGen — Generative Text-to-3D Asset Pipeline
 
 PolyGen is an end-to-end generative AI pipeline designed to convert natural language prompts into 3D assets with geometry, textures, and mesh processing capabilities.
@@ -28,7 +27,7 @@ PolyGen aims to solve this bottleneck by providing a cohesive pipeline that tran
 | Module | Responsible | Scope & Responsibility | Status |
 | :--- | :--- | :--- | :--- |
 | **Backend & AI Pipeline Orchestration** | **Team Lead** | API gateway, pipeline orchestration, asset lifecycle, service integration, and storage. | In Progress |
-| **Text-to-3D Generation Engine** | **Janvi** | Text conditioning, 3D generative model inference, and raw geometry generation. | In Progress |
+| **Text-to-3D Generation Engine** | **Janvi** | Text conditioning, Shap-E adapter integration, generation pipeline, mesh validation, export, and asset tracking. | Implemented; Real Model Inference Integration Complete |
 | **Frontend & 3D Viewer** | **Samiksha** | Web dashboard, prompt submission interface, real-time status tracking, and 3D asset viewer. | In Progress |
 | **Texture Engine & Mesh Processing** | **Jay** | Texture generation, PBR material application, mesh inspection, UV mapping/validation, and GLB export. | Implemented |
 
@@ -46,123 +45,116 @@ PolyGen/
 │   │   ├── schemas/                  # Pydantic schemas / DTOs
 │   │   ├── services/                 # Pipeline orchestration & business logic
 │   │   └── main.py                  # FastAPI entrypoint
-│   └── tests/                        # Backend automated tests
-│   │   ├── api/                  # API router definitions
-│   │   ├── core/                 # Core configuration and settings
-│   │   ├── schemas/              # Pydantic schemas / DTOs
-│   │   ├── services/             # Pipeline orchestration & business logic
-│   │   └── main.py               # FastAPI entrypoint & health endpoints
-│   └── tests/                    # Backend automated test suite
-│       └── test_health.py        # Health check & root API tests
+│   └── tests/                        # Backend automated test suite
+│       └── test_health.py           # Health check and root API tests
 │
-├── ai_generation/                # Text-to-3D AI generation engine
+├── ai_generation/                   # Text-to-3D AI generation engine
 │   ├── models/
-│   │   └── model_loader.py       # Shap-E model loading
+│   │   ├── model_loader.py          # Shap-E model loading
+│   │   └── shap_e_adapter.py        # Shap-E inference adapter
 │   ├── __init__.py
-│   ├── model_manager.py          # Model selection and device management
-│   ├── prompt_processor.py       # Prompt validation and processing
-│   ├── generator.py              # Complete generation workflow
-│   ├── exporter.py               # OBJ and GLB mesh export
-│   ├── generation_validator.py   # Generated mesh validation
-│   ├── generation_metadata.py    # Generation metadata management
-│   ├── performance_monitor.py    # Generation performance tracking
-│   ├── error_handler.py          # Centralized error handling
-│   ├── config.py                 # Generation configuration
-│   └── benchmark.py              # Prompt benchmarking and reports
-│   ├── texture_generator.py           # Hugging Face texture generation
-│   ├── fallback_texture.py            # Local procedural texture generation
-│   └── texture_workflow.py            # Texture generation + mesh workflow
+│   ├── model_manager.py             # Model selection and device management
+│   ├── prompt_processor.py          # Prompt validation and processing
+│   ├── generator.py                 # Complete generation workflow
+│   ├── exporter.py                  # OBJ and GLB mesh export
+│   ├── generation_validator.py     # Generated mesh validation
+│   ├── generation_metadata.py      # Generation metadata management
+│   ├── performance_monitor.py      # Generation performance tracking
+│   ├── error_handler.py             # Centralized error handling
+│   ├── config.py                    # Generation configuration
+│   ├── benchmark.py                 # Prompt benchmarking and reports
+│   ├── asset_integrity.py          # Exported asset integrity checks
+│   ├── asset_manifest.py           # Asset provenance manifests
+│   ├── generation_audit.py         # Generation audit logging
+│   ├── model_readiness.py           # Model readiness diagnostics
+│   ├── texture_generator.py        # Hugging Face texture generation
+│   ├── fallback_texture.py         # Local procedural texture generation
+│   └── texture_workflow.py         # Texture generation and mesh workflow
 │
-├── texture_engine/                   # Texture processing and material pipeline
-│   ├── texture_validator.py            # Texture validation
-│   ├── texture_cache.py                # Texture caching
-│   ├── texture_processor.py             # Texture processing
-│   ├── material_builder.py              # PBR material construction
-│   ├── texture_applier.py               # Texture application to meshes
-│   └── pipeline.py                      # Integrated asset processing pipeline
+├── texture_engine/                  # Texture processing and material pipeline
+│   ├── texture_validator.py         # Texture validation
+│   ├── texture_cache.py             # Texture caching
+│   ├── texture_processor.py         # Texture processing
+│   ├── material_builder.py          # PBR material construction
+│   ├── texture_applier.py            # Texture application to meshes
+│   └── pipeline.py                  # Integrated asset processing pipeline
 │
-├── mesh_processing/                   # Mesh loading, inspection, UV, optimization and export
-│   ├── mesh_loader.py                  # Mesh loading
-│   ├── mesh_inspector.py               # Geometry, topology and quality inspection
-│   ├── mesh_repair.py                  # Mesh normal and winding repair
-│   ├── mesh_optimizer.py               # Mesh cleanup and decimation
-│   ├── uv_mapper.py                    # Planar, spherical and cylindrical UV mapping
-│   ├── uv_validator.py                 # UV validation
-│   ├── mesh_exporter.py                # GLB export and verification
-│   └── benchmark.py                    # Mesh-processing performance benchmarks
+├── mesh_processing/                 # Mesh loading, inspection, UV, optimization and export
+│   ├── mesh_loader.py               # Mesh loading
+│   ├── mesh_inspector.py            # Geometry, topology and quality inspection
+│   ├── mesh_repair.py               # Mesh normal and winding repair
+│   ├── mesh_optimizer.py            # Mesh cleanup and decimation
+│   ├── uv_mapper.py                 # Planar, spherical and cylindrical UV mapping
+│   ├── uv_validator.py              # UV validation
+│   ├── mesh_exporter.py             # GLB export and verification
+│   └── benchmark.py                 # Mesh-processing performance benchmarks
 │
-<<<<<<< HEAD
-├── frontend/                         # Web dashboard and interactive 3D asset viewer
-│   ├── public/                       # Static public assets served directly
-│   │   ├── models/                   # Sample 3D test assets (.obj)
-│   │   └── textures/                 # Sample PBR diffuse textures (.png)
-│   ├── src/                          # Application source code
-│   │   ├── components/               # Modular, reusable UI components
-│   │   │   ├── EmptyState/           # Fallback cards and empty gallery placeholder
-│   │   │   ├── GenerationStatus/     # Pipeline lifecycle status panel (pending, processing, 503, completed, failed)
-│   │   │   ├── ModelViewer/          # Interactive 3D WebGL viewport and controls
-│   │   │   │   
-│   │   │   │   
-│   │   │   │   
-│   │   │   │   
-│   │   │   ├── Navbar/               # Top header with search, notifications & auth controls
-│   │   │   ├── PromptInput/          # Prompt textarea, character counter, suggestions & format toggle
-│   │   │   ├── RecentAssets/         # Dashboard recent generation preview cards
-│   │   │   ├── Sidebar/              # Left navigation rail with active page highlights
-│   │   │   ├── StatsCard/            # Generation overview metric summary cards
-│   │   │   └── Toast/                # Floating notification toast component
-│   │   ├── pages/                    # Application route views
-│   │   │   ├── Auth/                 # Authentication pages (Login.jsx, SignUp.jsx) with validation
-│   │   │   ├── CreateModel/          # Dedicated 3D model generation studio & workspace
-│   │   │   ├── Dashboard/            # SaaS dashboard overview with prompt bar & 3D preview
-│   │   │   ├── GenerationHistory/    # Historical log of generated 3D assets and jobs
-│   │   │   ├── HelpSupport/          # API documentation, support & user FAQ
-│   │   │   ├── MyAssets/             # Asset library with search, filtering, and view toggles
-│   │   │   │   
-│   │   │   ├── Settings/             # Generation preferences, formats & API configuration
-│   │   │   └── Templates/            # Starter prompt inspiration & template cards
-│   │   ├── services/                 # Backend API service integration
-│   │   │   
-│   │   ├── context/                  # React Context providers for global state & hooks (useAuth, useAssets, useToast)
-│   │   │   
-│   │   ├── data/                     # Mock data & sample presets
-│   │   │
-│   │   ├── styles/                   # Global style sheets & design tokens
-│   │   │   
-│   │   ├── test/                     # Automated Vitest test suite
-│   │   │  
-│   ├── .eslintrc.cjs                 # ESLint configuration for React & hooks
-│   ├── index.html                    # Single-page HTML document entrypoint
-│   ├── package.json                  # Frontend dependencies, scripts & metadata
-│   ├── vite.config.js                # Vite build configuration & Vitest test runner setup
-│   └── README.md                     # Frontend module architecture & setup documentation
+├── frontend/                        # Web dashboard and interactive 3D asset viewer
+│   ├── public/                      # Static public assets served directly
+│   │   ├── models/                  # Sample 3D test assets (.obj)
+│   │   └── textures/                # Sample PBR diffuse textures (.png)
+│   ├── src/                         # Application source code
+│   │   ├── components/              # Modular, reusable UI components
+│   │   │   ├── EmptyState/
+│   │   │   ├── GenerationStatus/
+│   │   │   ├── ModelViewer/
+│   │   │   ├── Navbar/
+│   │   │   ├── PromptInput/
+│   │   │   ├── RecentAssets/
+│   │   │   ├── Sidebar/
+│   │   │   ├── StatsCard/
+│   │   │   └── Toast/
+│   │   ├── pages/
+│   │   │   ├── Auth/
+│   │   │   ├── CreateModel/
+│   │   │   ├── Dashboard/
+│   │   │   ├── GenerationHistory/
+│   │   │   ├── HelpSupport/
+│   │   │   ├── MyAssets/
+│   │   │   ├── Settings/
+│   │   │   └── Templates/
+│   │   ├── services/
+│   │   ├── context/
+│   │   ├── data/
+│   │   ├── styles/
+│   │   └── test/
+│   ├── .eslintrc.cjs
+│   ├── index.html
+│   ├── package.json
+│   ├── vite.config.js
+│   └── README.md
 │
-├── shared/                       # Shared models, constants, and contracts
+├── shared/                          # Shared models, constants, and contracts
 │   └── contracts/
 │
-├── generated_assets/             # Storage for generated pipeline assets (git-ignored)
-│   ├── meshes/                   # Generated 3D geometries (.obj, .gltf, .glb)
-│   └── textures/                 # Synthesized texture maps (diffuse, normal, roughness)
-=======
-├── frontend/                           # Web dashboard & 3D viewer
-├── shared/                              # Shared models, constants, and contracts
-├── generated_assets/                    # Generated assets (local storage)
-│   ├── meshes/
-│   └── textures/
->>>>>>> origin/main
+├── generated_assets/                # Storage for generated pipeline assets (git-ignored)
+│   ├── meshes/                      # Generated 3D geometries (.obj, .gltf, .glb)
+│   └── textures/                    # Synthesized texture maps
 │
-├── docs/                         # Architecture documentation & API specs
-│   ├── ai_generation_engine.md   # AI generation engine documentation
-│   └── texture-mesh-setup.md     # Jay's mesh processing and texture module documentation
+├── docs/                            # Architecture documentation and API specifications
+│   ├── ai_generation_engine.md
+│   ├── day16_mesh_validation_reliability.md
+│   ├── day17_exported_asset_integrity.md
+│   ├── day18_pipeline_integrity_integration.md
+│   ├── day19_generation_audit_log.md
+│   ├── day20_asset_manifest.md
+│   ├── real_shap_e_inference.md
+│   ├── shap_e_generator_integration.md
+│   ├── shap_e_inference_adapter.md
+│   ├── shap_e_inference_readiness.md
+│   └── texture-mesh-setup.md
 │
-├── tests/                        # AI generation engine automated tests
+├── tests/                           # AI generation engine automated tests
 │   ├── test_config.py
 │   ├── test_benchmark.py
 │   └── test_pipeline_e2e.py
 │
-├── .gitignore                    # Environment, cache, and large asset exclusions
-├── README.md                     # Project documentation & setup instructions
-└── requirements.txt              # Python project dependencies
+├── scripts/                         # Utility and execution scripts
+│   └── run_real_shap_e.py
+│
+├── .gitignore
+├── README.md
+└── requirements.txt
 ```
 
 ---
@@ -249,7 +241,7 @@ python -m pytest ai_generation/tests -v
 
 Latest verified result for the complete project test suite:
 
-**363 passed**
+**474 passed**
 
 ---
 
@@ -459,7 +451,145 @@ Run the complete PolyGen test suite:
 python -m pytest -q
 ```
 
-## AI Generation Engine
+---
+
+## 9. Text-to-3D Generation Engine — Janvi
+
+The Text-to-3D Generation Engine converts natural language prompts into 3D geometry through a structured generation workflow. It handles prompt validation, model management, generation configuration, mesh validation, asset export, error handling, performance tracking, and asset traceability.
+
+### Features
+
+- Text prompt validation and preprocessing before generation.
+- Shap-E model integration through a dedicated inference adapter.
+- Model readiness diagnostics and device detection for CPU and CUDA environments.
+- Configurable generation settings through `GenerationConfig`.
+- Environment-based configuration for output paths, metadata paths, default export format, and compute device.
+- Centralized generation workflow with structured error handling.
+- Generated mesh validation, including geometry checks and strict validation.
+- OBJ and GLB asset export.
+- Exported asset integrity checks to verify saved files.
+- Generation performance monitoring and benchmark reporting.
+- Generation audit logging to record generation events and their status.
+- Asset provenance manifests containing generation and output information.
+- Automated tests for generation, validation, model readiness, asset integrity, and audit logging.
+
+### Module Structure
+
+```text
+ai_generation/
+├── models/
+│   ├── model_loader.py
+│   └── shap_e_adapter.py
+├── model_manager.py
+├── prompt_processor.py
+├── generator.py
+├── exporter.py
+├── generation_validator.py
+├── generation_metadata.py
+├── performance_monitor.py
+├── error_handler.py
+├── config.py
+├── benchmark.py
+├── model_readiness.py
+├── asset_integrity.py
+├── asset_manifest.py
+├── generation_audit.py
+└── tests/
+```
+
+### Generation Workflow
+
+The generation engine follows a structured workflow:
+
+1. Receive and validate the user's text prompt.
+2. Load or prepare the selected generation model.
+3. Resolve generation configuration and compute device.
+4. Generate or receive 3D geometry from the model.
+5. Validate the generated mesh.
+6. Export the asset in the selected format.
+7. Verify the exported asset's integrity.
+8. Record generation metadata and audit information.
+9. Create an asset provenance manifest.
+10. Return the output details and generation status.
+
+### Configuration
+
+Generation settings can be controlled using environment variables:
+
+| Environment Variable | Purpose |
+|---|---|
+| `POLYGEN_OUTPUT_DIR` | Generated asset output directory |
+| `POLYGEN_METADATA_DIR` | Generation metadata directory |
+| `POLYGEN_DEFAULT_FORMAT` | Default export format |
+| `POLYGEN_DEVICE` | Compute device selection |
+
+The generation configuration also supports explicit settings that can override environment defaults.
+
+### Asset Validation and Integrity
+
+The engine includes validation at multiple stages:
+
+- Prompt validation before generation.
+- Mesh geometry and structure validation.
+- Strict mesh validation for invalid or unsuitable geometry.
+- Exported file integrity verification.
+- Structured error reporting when generation or export fails.
+
+### Audit Logging and Asset Provenance
+
+Generation audit logging records important generation events and their status.
+
+Asset manifests preserve information about generated assets, including their source and output details. These records help track assets and support later verification.
+
+### Shap-E Inference Integration
+
+The Shap-E inference adapter has been implemented and integrated with the text-to-3D generation pipeline.
+
+The implementation includes:
+
+- Shap-E model loading and caching.
+- CPU and CUDA device selection.
+- Text prompt conditioning and latent sampling.
+- 3D mesh decoding and conversion to Trimesh.
+- Model readiness diagnostics.
+- Configurable inference settings.
+- Error handling and model resource management.
+- A real-inference runner script.
+
+The adapter and integration are covered by automated tests. Actual inference with downloaded Shap-E model weights should be verified separately in an environment with the required model dependencies and resources.
+
+### Testing
+
+Run the generation engine tests:
+
+```bash
+python -m pytest tests/test_shap_e_adapter.py tests/test_model_readiness.py tests/test_asset_integrity.py tests/test_asset_manifest.py tests/test_generation_audit.py -v
+```
+
+Run the complete project test suite:
+
+```bash
+python -m pytest -q
+```
+
+Latest verified complete project test result:
+
+**474 passed**
+
+### Documentation
+
+Additional implementation details are available in:
+
+- `docs/ai_generation_engine.md`
+- `docs/shap_e_inference_readiness.md`
+- `docs/shap_e_inference_adapter.md`
+- `docs/shap_e_generator_integration.md`
+- `docs/real_shap_e_inference.md`
+- `docs/day16_mesh_validation_reliability.md`
+- `docs/day17_exported_asset_integrity.md`
+- `docs/day18_pipeline_integrity_integration.md`
+- `docs/day19_generation_audit_log.md`
+- `docs/day20_asset_manifest.md`
 
 See [AI Generation Engine documentation](docs/ai_generation_engine.md) for configuration, pipeline modules, benchmarking, and test instructions.
 
