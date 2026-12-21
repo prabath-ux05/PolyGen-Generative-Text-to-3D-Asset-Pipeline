@@ -169,11 +169,19 @@ class GenerationPipelineOrchestrator:
             uv_mesh = generate_uv(raw_mesh)
 
             # 7. PBR material synthesis and attachment
+            if adapter_name == "synthetic":
+                mat_props = SyntheticGeometryAdapter.resolve_material_properties(prompt)
+            else:
+                mat_props = {
+                    "base_color_factor": (210, 195, 175, 255),
+                    "metallic_factor": 0.2,
+                    "roughness_factor": 0.6,
+                }
             material = build_pbr_material(
                 name=f"PolyGen_Mat_{parsed_id.hex[:8]}",
-                base_color_factor=(210, 195, 175, 255),
-                metallic_factor=0.2,
-                roughness_factor=0.6,
+                base_color_factor=mat_props["base_color_factor"],
+                metallic_factor=mat_props["metallic_factor"],
+                roughness_factor=mat_props["roughness_factor"],
                 double_sided=False,
             )
             uv_mesh.visual.material = material
