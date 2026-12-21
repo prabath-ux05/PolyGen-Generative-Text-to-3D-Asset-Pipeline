@@ -64,6 +64,16 @@ function CreateModel() {
     []
   )
 
+  const handleJobFailed = useCallback((failedJob) => {
+    setActiveModelUrl('')
+    if (failedJob?.error_message) {
+      setViewerExternalError({
+        type: 'invalid',
+        message: failedJob.error_message,
+      })
+    }
+  }, [])
+
   const {
     currentJob,
     isGenerating,
@@ -80,11 +90,13 @@ function CreateModel() {
     dismissJob,
   } = useGenerationMonitor({
     onCompleted: handleJobCompleted,
+    onFailed: handleJobFailed,
     onToast: showToast,
   })
 
   async function handleGenerate(promptText, outputFormat) {
     setViewerExternalError(null)
+    setActiveModelUrl('')
     const targetFormat = (outputFormat || format || 'glb').toLowerCase()
     await submitGenerationRequest(promptText, targetFormat)
   }
