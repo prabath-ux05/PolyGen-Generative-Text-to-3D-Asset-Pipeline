@@ -87,7 +87,7 @@ def test_pipeline_orchestrator_successful_execution(tmp_path):
     )
 
     job = generation_job_service.create_job(
-        prompt="A low-poly medieval wooden cart",
+        prompt="A wooden dining table",
         output_format=OutputFormat.GLB,
     )
     assert job.status == GenerationJobStatus.PENDING
@@ -216,7 +216,7 @@ def test_post_generations_with_server_synthetic_configuration(tmp_path):
         (tmp_path / "assets").mkdir(parents=True, exist_ok=True)
 
         payload = {
-            "prompt": "A crystal healing potion flask",
+            "prompt": "A futuristic red sports car",
             "output_format": "glb",
         }
 
@@ -904,22 +904,27 @@ def test_pipeline_orchestrator_auto_unload_lifecycle(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "prompt,expected_components,expected_rgba_rgb",
+    "prompt,min_components,expected_rgba_rgb",
     [
-        ("Create a simple wooden table", 10, (156, 102, 58)),
-        ("make a table", 10, (168, 118, 74)),
-        ("Create a basic chair", 13, (168, 118, 74)),
-        ("wooden chair", 13, (156, 102, 58)),
-        ("Create a small red car", 18, (205, 42, 42)),
-        ("small car", 18, (185, 52, 52)),
+        ("Create a simple wooden table", 20, (156, 102, 58)),
+        ("make a table", 20, (164, 114, 68)),
+        ("Create a basic chair", 20, (164, 114, 68)),
+        ("wooden chair", 20, (156, 102, 58)),
+        ("Create a small red car", 80, (206, 36, 36)),
+        ("small car", 80, (206, 36, 36)),
     ],
 )
 def test_synthetic_procedural_templates_and_variations(
-    prompt, expected_components, expected_rgba_rgb
+    prompt, min_components, expected_rgba_rgb
 ):
-    """Verify table, chair, and car templates produce multi-part valid Y-up meshes and materials."""
+    """Verify table, chair, and car templates produce rich multi-part valid Y-up meshes and materials."""
     import numpy as np
     from mesh_processing.mesh_inspector import inspect_mesh
+
+    scene = SyntheticGeometryAdapter.generate_scene(prompt)
+    assert isinstance(scene, trimesh.Scene)
+    assert len(scene.geometry) >= min_components
+    assert scene.bounds[0][1] == pytest.approx(0.0, abs=1e-6)
 
     mesh = SyntheticGeometryAdapter.generate(prompt)
     assert isinstance(mesh, trimesh.Trimesh)
@@ -929,7 +934,7 @@ def test_synthetic_procedural_templates_and_variations(
     assert mesh.bounds[0][1] == pytest.approx(0.0, abs=1e-6)
 
     report = inspect_mesh(mesh)
-    assert report["connected_component_count"] == expected_components
+    assert report["connected_component_count"] >= min_components
     assert report["is_winding_consistent"] is True
     assert report["degenerate_face_count"] == 0
 
@@ -938,21 +943,28 @@ def test_synthetic_procedural_templates_and_variations(
 
 
 def test_synthetic_car_keyword_does_not_match_unrelated_words():
-    """Verify word-boundary matching prevents 'cart' from matching the 'car' template."""
-    mesh_cart = SyntheticGeometryAdapter.generate("A low-poly medieval wooden cart")
-    assert len(mesh_cart.faces) == 12  # Default box has 12 triangles
+    """Verify word-boundary matching rejects 'cart' instead of matching 'car' or returning a cube."""
+    from backend.app.services.prompt_interpreter import UnsupportedPromptError
+
+    with pytest.raises(UnsupportedPromptError):
+        SyntheticGeometryAdapter.generate("A low-poly medieval wooden cart")
 
 
 @pytest.mark.parametrize(
-    "prompt,expected_rgb",
+    "prompt,expected_rgb,min_parts,min_materials",
     [
-        ("Create a simple wooden table", [156, 102, 58]),
-        ("Create a basic chair", [168, 118, 74]),
-        ("Create a small red car", [205, 42, 42]),
+        ("Create a simple wooden table", [156, 102, 58], 20, 3),
+        ("Create a basic chair", [164, 114, 68], 20, 3),
+        ("Create a small red car", [206, 36, 36], 80, 8),
     ],
 )
-def test_api_end_to_end_procedural_templates_without_shap_e(monkeypatch, tmp_path, prompt, expected_rgb):
-    """Verify POST -> background pipeline -> GLB asset download works cleanly without invoking Shap-E."""
+def test_api_end_to_end_procedural_templates_without_shap_e(
+    monkeypatch, tmp_path, prompt, expected_rgb, min_parts, min_materials
+):
+    """Verify POST -> background pipeline -> multi-material GLB download without invoking Shap-E."""
+    import json
+    import struct
+
     monkeypatch.setenv("POLYGEN_PIPELINE_ADAPTER", "synthetic")
     custom_dir = tmp_path / "review_assets"
     custom_dir.mkdir(parents=True, exist_ok=True)
@@ -983,17 +995,29 @@ def test_api_end_to_end_procedural_templates_without_shap_e(monkeypatch, tmp_pat
         assert asset_resp.headers["content-type"] == "model/gltf-binary"
         assert asset_resp.content[:4] == b"glTF"
 
+        json_len = struct.unpack("<I", asset_resp.content[12:16])[0]
+        gltf_json = json.loads(asset_resp.content[20:20 + json_len].decode("utf-8"))
+        assert len(gltf_json.get("materials", [])) >= min_materials
+
         reloaded = trimesh.load(
             trimesh.util.wrap_as_stream(asset_resp.content),
             file_type="glb",
             process=False,
         )
-        loaded_mesh = (
-            trimesh.util.concatenate(list(reloaded.geometry.values()))
-            if isinstance(reloaded, trimesh.Scene)
-            else reloaded
-        )
-        assert len(loaded_mesh.vertices) > 100
-        assert len(loaded_mesh.faces) >= 120
-        assert loaded_mesh.visual.material.baseColorFactor[:3].tolist() == expected_rgb
+        assert isinstance(reloaded, trimesh.Scene)
+        assert len(reloaded.geometry) >= min_parts
+
+        found_primary_color = False
+        total_verts = 0
+        total_faces = 0
+        for geom in reloaded.geometry.values():
+            total_verts += len(geom.vertices)
+            total_faces += len(geom.faces)
+            mat = getattr(geom.visual, "material", None)
+            if mat is not None and getattr(mat, "baseColorFactor", None) is not None:
+                if mat.baseColorFactor[:3].tolist() == expected_rgb:
+                    found_primary_color = True
+        assert total_verts > 500
+        assert total_faces >= 300
+        assert found_primary_color is True
 
