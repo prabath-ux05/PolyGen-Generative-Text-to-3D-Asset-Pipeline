@@ -441,8 +441,9 @@ export function useGenerationMonitor({
         if (err.name === 'AbortError') return null
 
         const now = new Date().toISOString()
+        let failedPayload = null
         if (err instanceof ServiceUnavailableError || err.status === 503) {
-          setCurrentJob({
+          failedPayload = {
             job_id: 'FastAPI (HTTP 503)',
             prompt: promptText,
             output_format: outputFormat,
@@ -452,7 +453,8 @@ export function useGenerationMonitor({
             updated_at: now,
             error_message: err.message,
             is_mock: false,
-          })
+          }
+          setCurrentJob(failedPayload)
           callbacksRef.current.onToast?.({
             title: 'Backend Service Notice (503)',
             message: 'Text-to-3D generation engine is not yet integrated.',
@@ -460,7 +462,7 @@ export function useGenerationMonitor({
             duration: 6000,
           })
         } else if (err instanceof BadRequestError) {
-          setCurrentJob({
+          failedPayload = {
             job_id: 'Bad Request (HTTP 400)',
             prompt: promptText,
             output_format: outputFormat,
@@ -469,14 +471,15 @@ export function useGenerationMonitor({
             updated_at: now,
             error_message: err.message,
             is_mock: false,
-          })
+          }
+          setCurrentJob(failedPayload)
           callbacksRef.current.onToast?.({
             title: 'Bad Request (400)',
             message: err.message,
             type: 'error',
           })
         } else if (err instanceof ValidationError) {
-          setCurrentJob({
+          failedPayload = {
             job_id: 'Validation Error (HTTP 422)',
             prompt: promptText,
             output_format: outputFormat,
@@ -485,14 +488,15 @@ export function useGenerationMonitor({
             updated_at: now,
             error_message: err.message,
             is_mock: false,
-          })
+          }
+          setCurrentJob(failedPayload)
           callbacksRef.current.onToast?.({
             title: 'Request Validation Failed',
             message: err.message,
             type: 'error',
           })
         } else if (err instanceof NetworkError) {
-          setCurrentJob({
+          failedPayload = {
             job_id: 'Connection Failed',
             prompt: promptText,
             output_format: outputFormat,
@@ -501,7 +505,8 @@ export function useGenerationMonitor({
             updated_at: now,
             error_message: err.message,
             is_mock: false,
-          })
+          }
+          setCurrentJob(failedPayload)
           callbacksRef.current.onToast?.({
             title: 'Backend Offline',
             message: 'Unable to reach FastAPI backend.',
@@ -509,7 +514,7 @@ export function useGenerationMonitor({
             duration: 6000,
           })
         } else {
-          setCurrentJob({
+          failedPayload = {
             job_id: 'API Error',
             prompt: promptText,
             output_format: outputFormat,
@@ -518,12 +523,16 @@ export function useGenerationMonitor({
             updated_at: now,
             error_message: err.message || 'An unexpected error occurred.',
             is_mock: false,
-          })
+          }
+          setCurrentJob(failedPayload)
           callbacksRef.current.onToast?.({
             title: 'Generation Error',
             message: err.message || 'Error communicating with backend.',
             type: 'error',
           })
+        }
+        if (failedPayload) {
+          callbacksRef.current.onFailed?.(failedPayload)
         }
         return null
       }

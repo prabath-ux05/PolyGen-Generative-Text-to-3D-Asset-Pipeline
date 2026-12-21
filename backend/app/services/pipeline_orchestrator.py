@@ -2,9 +2,12 @@
 
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
+
+import trimesh
 
 from ai_generation.exporter import MeshExporter
 from ai_generation.generation_validator import MeshValidator
@@ -14,6 +17,7 @@ from backend.app.services.generation_job_service import (
     GenerationJobService,
     generation_job_service,
 )
+from backend.app.services.prompt_interpreter import UnsupportedPromptError
 from backend.app.services.synthetic_adapter import SyntheticGeometryAdapter
 from mesh_processing.mesh_inspector import inspect_mesh
 from mesh_processing.uv_mapper import generate_uv
@@ -37,6 +41,9 @@ def sanitize_pipeline_error(exc: Exception) -> str:
     are not exposed to API clients.
     """
     msg = str(exc)
+
+    if isinstance(exc, UnsupportedPromptError):
+        return str(exc)
 
     if "Only GLB format is supported" in msg or "not yet supported" in msg:
         return "Requested 3D format is not supported for textured pipeline export."
@@ -142,55 +149,154 @@ class GenerationPipelineOrchestrator:
                     "Only GLB format is supported in this stage."
                 )
 
+            t_start = time.perf_counter()
+
             # 3. Adapter selection
             if adapter_name == "synthetic":
-                raw_mesh = SyntheticGeometryAdapter.generate(prompt=prompt)
+                raw_asset = SyntheticGeometryAdapter.generate_scene(prompt=prompt)
             elif adapter_name == "neural":
                 # Strictly serialize neural inference to protect GPU VRAM (RTX 2050 4GB budget)
                 with self._inference_lock:
                     if hasattr(self.neural_adapter, "generate") and callable(
                         self.neural_adapter.generate
                     ):
-                        raw_mesh = self.neural_adapter.generate(prompt=prompt)
+                        raw_asset = self.neural_adapter.generate(prompt=prompt)
                     else:
-                        raw_mesh = self.neural_adapter(prompt=prompt)
+                        raw_asset = self.neural_adapter(prompt=prompt)
             else:
                 raise PipelineExecutionError(
                     f"Adapter '{adapter_name}' is not currently available or configured."
                 )
 
-            # 4. Geometry validation
-            self.mesh_validator.validate_or_raise(raw_mesh)
+            t_gen = time.perf_counter()
 
-            # 5. Mesh quality inspection
-            _ = inspect_mesh(raw_mesh)
+            # 4–7. Geometry validation, inspection, UV projection, and PBR materials
+            if isinstance(raw_asset, trimesh.Scene):
+                processed_scene = trimesh.Scene()
+                total_verts = 0
+                total_faces = 0
+                t_val_acc = 0.0
+                t_insp_acc = 0.0
+                t_uv_acc = 0.0
+                t_mat_acc = 0.0
 
-            # 6. UV mapping projection
-            uv_mesh = generate_uv(raw_mesh)
+                for geom_name, raw_part in raw_asset.geometry.items():
+                    tv0 = time.perf_counter()
+                    self.mesh_validator.validate_or_raise(raw_part)
+                    tv1 = time.perf_counter()
+                    t_val_acc += tv1 - tv0
 
-            # 7. PBR material synthesis and attachment
-            if adapter_name == "synthetic":
-                mat_props = SyntheticGeometryAdapter.resolve_material_properties(prompt)
+                    _ = inspect_mesh(raw_part)
+                    ti1 = time.perf_counter()
+                    t_insp_acc += ti1 - tv1
+
+                    uv_part = generate_uv(raw_part)
+                    tu1 = time.perf_counter()
+                    t_uv_acc += tu1 - ti1
+
+                    part_spec = raw_part.metadata.get("material_spec")
+                    if isinstance(part_spec, dict):
+                        material = build_pbr_material(
+                            name=f"{part_spec.get('name', geom_name)}_{parsed_id.hex[:6]}",
+                            base_color_factor=tuple(part_spec["base_color_factor"]),
+                            metallic_factor=float(part_spec["metallic_factor"]),
+                            roughness_factor=float(part_spec["roughness_factor"]),
+                            double_sided=bool(part_spec.get("double_sided", False)),
+                        )
+                    else:
+                        mat_props = (
+                            SyntheticGeometryAdapter.resolve_material_properties(prompt)
+                            if adapter_name == "synthetic"
+                            else {
+                                "base_color_factor": (210, 195, 175, 255),
+                                "metallic_factor": 0.2,
+                                "roughness_factor": 0.6,
+                            }
+                        )
+                        material = build_pbr_material(
+                            name=f"PolyGen_{geom_name}_{parsed_id.hex[:6]}",
+                            base_color_factor=mat_props["base_color_factor"],
+                            metallic_factor=mat_props["metallic_factor"],
+                            roughness_factor=mat_props["roughness_factor"],
+                            double_sided=False,
+                        )
+                    uv_part.visual.material = material
+                    tm1 = time.perf_counter()
+                    t_mat_acc += tm1 - tu1
+
+                    processed_scene.add_geometry(uv_part, node_name=geom_name, geom_name=geom_name)
+                    total_verts += len(uv_part.vertices)
+                    total_faces += len(uv_part.faces)
+
+                export_target: Any = processed_scene
+                t_pre_export = time.perf_counter()
+                part_count = len(processed_scene.geometry)
+                val_ms = t_val_acc * 1000.0
+                insp_ms = t_insp_acc * 1000.0
+                uv_ms = t_uv_acc * 1000.0
+                mat_ms = t_mat_acc * 1000.0
             else:
-                mat_props = {
-                    "base_color_factor": (210, 195, 175, 255),
-                    "metallic_factor": 0.2,
-                    "roughness_factor": 0.6,
-                }
-            material = build_pbr_material(
-                name=f"PolyGen_Mat_{parsed_id.hex[:8]}",
-                base_color_factor=mat_props["base_color_factor"],
-                metallic_factor=mat_props["metallic_factor"],
-                roughness_factor=mat_props["roughness_factor"],
-                double_sided=False,
-            )
-            uv_mesh.visual.material = material
+                # Single-mesh path (neural inference and backward-compatible mocks)
+                self.mesh_validator.validate_or_raise(raw_asset)
+                tv1 = time.perf_counter()
+
+                _ = inspect_mesh(raw_asset)
+                ti1 = time.perf_counter()
+
+                uv_mesh = generate_uv(raw_asset)
+                tu1 = time.perf_counter()
+
+                if adapter_name == "synthetic":
+                    mat_props = SyntheticGeometryAdapter.resolve_material_properties(prompt)
+                else:
+                    mat_props = {
+                        "base_color_factor": (210, 195, 175, 255),
+                        "metallic_factor": 0.2,
+                        "roughness_factor": 0.6,
+                    }
+                material = build_pbr_material(
+                    name=f"PolyGen_Mat_{parsed_id.hex[:8]}",
+                    base_color_factor=mat_props["base_color_factor"],
+                    metallic_factor=mat_props["metallic_factor"],
+                    roughness_factor=mat_props["roughness_factor"],
+                    double_sided=False,
+                )
+                uv_mesh.visual.material = material
+                t_pre_export = time.perf_counter()
+
+                export_target = uv_mesh
+                part_count = 1
+                total_verts = len(uv_mesh.vertices)
+                total_faces = len(uv_mesh.faces)
+                val_ms = (tv1 - t_gen) * 1000.0
+                insp_ms = (ti1 - tv1) * 1000.0
+                uv_ms = (tu1 - ti1) * 1000.0
+                mat_ms = (t_pre_export - tu1) * 1000.0
 
             # 8. GLB mesh export
             export_path = self.exporter.export(
-                mesh=uv_mesh,
+                mesh=export_target,
                 file_format=format_value.lower(),
                 filename=str(parsed_id),
+            )
+            t_end = time.perf_counter()
+
+            logger.info(
+                "Pipeline completed job=%s adapter=%s parts=%d verts=%d faces=%d "
+                "gen_ms=%.1f validate_ms=%.1f inspect_ms=%.1f uv_ms=%.1f mat_ms=%.1f "
+                "export_ms=%.1f total_ms=%.1f",
+                parsed_id,
+                adapter_name,
+                part_count,
+                total_verts,
+                total_faces,
+                (t_gen - t_start) * 1000.0,
+                val_ms,
+                insp_ms,
+                uv_ms,
+                mat_ms,
+                (t_end - t_pre_export) * 1000.0,
+                (t_end - t_start) * 1000.0,
             )
 
             # 9. Formulate asset URL for client retrieval
