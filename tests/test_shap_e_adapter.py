@@ -544,7 +544,7 @@ def test_validation_fails_on_nan_vertices():
     faces = np.array([[0, 1, 2]])
     nan_mesh = FakeShapEMesh(verts=nan_verts, faces=faces)
 
-    with pytest.raises(MeshValidationError, match="non-finite vertex"):
+    with pytest.raises(MeshValidationError, match="non-finite or invalid vertices"):
         adapter.generate(
             prompt="a nan box",
             sample_latents_fn=lambda **kw: ["latent"],

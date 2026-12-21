@@ -1,5 +1,4 @@
-﻿"""Validate generated 3D meshes before export."""
-
+﻿
 from dataclasses import dataclass
 
 import numpy as np
@@ -7,13 +6,11 @@ import trimesh
 
 
 class MeshValidationError(ValueError):
-    """Raised when a generated mesh fails validation."""
+    """Raised when a generated mesh is invalid."""
 
 
 @dataclass(frozen=True)
 class MeshValidationReport:
-    """Store mesh validation results."""
-
     valid: bool
     errors: tuple
     warnings: tuple
@@ -33,7 +30,6 @@ class MeshValidationReport:
 
 
 class MeshValidator:
-    """Check geometry, topology and basic mesh quality."""
 
     def __init__(
         self,
@@ -42,25 +38,27 @@ class MeshValidator:
         require_watertight=False,
     ):
         if min_vertices < 3:
-            raise ValueError("Minimum vertices must be at least 3")
+            raise ValueError("min_vertices must be at least 3")
 
         if min_faces < 1:
-            raise ValueError("Minimum faces must be at least 1")
+            raise ValueError("min_faces must be at least 1")
 
         self.min_vertices = min_vertices
         self.min_faces = min_faces
         self.require_watertight = require_watertight
 
     def validate(self, mesh):
-        """Return a report describing the mesh."""
+
         errors = []
         warnings = []
 
         if not isinstance(mesh, trimesh.Trimesh):
+            errors.append("Input must be a trimesh.Trimesh object")
+
             return MeshValidationReport(
                 valid=False,
-                errors=("Input must be a trimesh.Trimesh object",),
-                warnings=(),
+                errors=tuple(errors),
+                warnings=tuple(warnings),
                 vertex_count=0,
                 face_count=0,
                 is_watertight=False,
@@ -68,78 +66,110 @@ class MeshValidator:
 
         vertex_count = len(mesh.vertices)
         face_count = len(mesh.faces)
+        is_watertight = bool(mesh.is_watertight)
 
-        if mesh.is_empty:
+        if vertex_count == 0 or face_count == 0:
             errors.append("Mesh is empty")
 
         if vertex_count < self.min_vertices:
-            errors.append(
-                f"Mesh needs at least {self.min_vertices} vertices"
-            )
+            errors.append("Mesh has too few vertices")
 
         if face_count < self.min_faces:
-            errors.append(
-                f"Mesh needs at least {self.min_faces} faces"
+            errors.append("Mesh has too few faces")
+
+        vertices_valid = False
+        faces_valid = False
+
+        if vertex_count > 0:
+            vertices = np.asarray(mesh.vertices)
+
+            vertices_valid = (
+                vertices.ndim == 2
+                and vertices.shape[1] == 3
+                and np.isfinite(vertices).all()
             )
 
-        if vertex_count and not np.isfinite(mesh.vertices).all():
-            errors.append("Mesh contains non-finite vertex coordinates")
+            if not vertices_valid:
+                errors.append(
+                    "Mesh contains non-finite or invalid vertices"
+                )
 
-        if face_count:
-            if mesh.faces.min() < 0 or mesh.faces.max() >= vertex_count:
-                errors.append("Mesh contains invalid face indices")
+        if face_count > 0:
+            faces = np.asarray(mesh.faces)
 
-        watertight = False
+            faces_valid = (
+                faces.ndim == 2
+                and faces.shape[1] == 3
+                and np.issubdtype(faces.dtype, np.integer)
+            )
 
-        if vertex_count and face_count:
-            try:
-                watertight = bool(mesh.is_watertight)
-            except Exception:
-                warnings.append("Could not determine watertight status")
+            if not faces_valid:
+                errors.append("Mesh contains invalid face data")
 
-            try:
-                face_areas = mesh.area_faces
+            elif vertex_count > 0:
+                if faces.min() < 0 or faces.max() >= vertex_count:
+                    errors.append("Mesh contains invalid face indices")
+                    faces_valid = False
 
-                if not np.isfinite(face_areas).all():
-                    errors.append("Mesh contains non-finite face areas")
-                elif np.any(face_areas <= 1e-12):
-                    warnings.append("Mesh contains degenerate faces")
-            except Exception:
-                warnings.append("Could not calculate face areas")
+        if vertices_valid:
+            unique_vertices = np.unique(
+                np.asarray(mesh.vertices), axis=0
+            )
 
-            if not watertight:
-                message = "Mesh is not watertight"
+            if len(unique_vertices) < vertex_count:
+                warnings.append("Mesh contains duplicate vertices")
 
-                if self.require_watertight:
-                    errors.append(message)
-                else:
-                    warnings.append(message)
+        if faces_valid:
+            sorted_faces = np.sort(
+                np.asarray(mesh.faces), axis=1
+            )
 
-            try:
-                components = mesh.split(only_watertight=False)
+            unique_faces = np.unique(
+                sorted_faces, axis=0
+            )
 
-                if len(components) > 1:
-                    warnings.append(
-                        f"Mesh contains {len(components)} disconnected components"
-                    )
-            except Exception:
-                warnings.append("Could not inspect mesh components")
+            if len(unique_faces) < face_count:
+                warnings.append("Mesh contains duplicate faces")
+
+        if not is_watertight:
+            message = "Mesh is not watertight"
+
+            if self.require_watertight:
+                errors.append(message)
+            else:
+                warnings.append(message)
+
+        if vertices_valid and faces_valid and face_count > 0:
+            areas = np.asarray(mesh.area_faces)
+
+            if not np.isfinite(areas).all():
+                errors.append("Mesh contains non-finite face areas")
+
+            elif np.any(areas <= 1e-12):
+                warnings.append("Mesh contains degenerate faces")
+
+            components = mesh.split(only_watertight=False)
+
+            if len(components) > 1:
+                warnings.append(
+                    "Mesh contains disconnected components"
+                )
 
         return MeshValidationReport(
-            valid=not errors,
+            valid=len(errors) == 0,
             errors=tuple(errors),
             warnings=tuple(warnings),
             vertex_count=vertex_count,
             face_count=face_count,
-            is_watertight=watertight,
+            is_watertight=is_watertight,
         )
 
     def validate_or_raise(self, mesh):
-        """Validate a mesh and raise an error if it is invalid."""
         report = self.validate(mesh)
 
         if not report.valid:
-            details = "; ".join(report.errors)
-            raise MeshValidationError(details)
+            raise MeshValidationError(
+                "; ".join(report.errors)
+            )
 
         return report
