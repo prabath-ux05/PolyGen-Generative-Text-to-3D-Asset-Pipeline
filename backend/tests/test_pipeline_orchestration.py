@@ -897,3 +897,103 @@ def test_pipeline_orchestrator_auto_unload_lifecycle(monkeypatch, tmp_path):
     assert adapter.is_loaded is False
     assert adapter._transmitter is None
 
+
+# ==============================================================================
+# 6. Procedural Review Demo Templates & End-to-End FastAPI Verification
+# ==============================================================================
+
+
+@pytest.mark.parametrize(
+    "prompt,expected_components,expected_rgba_rgb",
+    [
+        ("Create a simple wooden table", 10, (156, 102, 58)),
+        ("make a table", 10, (168, 118, 74)),
+        ("Create a basic chair", 13, (168, 118, 74)),
+        ("wooden chair", 13, (156, 102, 58)),
+        ("Create a small red car", 18, (205, 42, 42)),
+        ("small car", 18, (185, 52, 52)),
+    ],
+)
+def test_synthetic_procedural_templates_and_variations(
+    prompt, expected_components, expected_rgba_rgb
+):
+    """Verify table, chair, and car templates produce multi-part valid Y-up meshes and materials."""
+    import numpy as np
+    from mesh_processing.mesh_inspector import inspect_mesh
+
+    mesh = SyntheticGeometryAdapter.generate(prompt)
+    assert isinstance(mesh, trimesh.Trimesh)
+    assert len(mesh.vertices) > 0
+    assert len(mesh.faces) > 0
+    assert np.isfinite(mesh.vertices).all()
+    assert mesh.bounds[0][1] == pytest.approx(0.0, abs=1e-6)
+
+    report = inspect_mesh(mesh)
+    assert report["connected_component_count"] == expected_components
+    assert report["is_winding_consistent"] is True
+    assert report["degenerate_face_count"] == 0
+
+    mat_props = SyntheticGeometryAdapter.resolve_material_properties(prompt)
+    assert tuple(mat_props["base_color_factor"][:3]) == expected_rgba_rgb
+
+
+def test_synthetic_car_keyword_does_not_match_unrelated_words():
+    """Verify word-boundary matching prevents 'cart' from matching the 'car' template."""
+    mesh_cart = SyntheticGeometryAdapter.generate("A low-poly medieval wooden cart")
+    assert len(mesh_cart.faces) == 12  # Default box has 12 triangles
+
+
+@pytest.mark.parametrize(
+    "prompt,expected_rgb",
+    [
+        ("Create a simple wooden table", [156, 102, 58]),
+        ("Create a basic chair", [168, 118, 74]),
+        ("Create a small red car", [205, 42, 42]),
+    ],
+)
+def test_api_end_to_end_procedural_templates_without_shap_e(monkeypatch, tmp_path, prompt, expected_rgb):
+    """Verify POST -> background pipeline -> GLB asset download works cleanly without invoking Shap-E."""
+    monkeypatch.setenv("POLYGEN_PIPELINE_ADAPTER", "synthetic")
+    custom_dir = tmp_path / "review_assets"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+
+    with (
+        patch.object(pipeline_orchestrator, "output_dir", custom_dir),
+        patch.object(
+            pipeline_orchestrator.neural_adapter,
+            "generate",
+            side_effect=AssertionError("Shap-E must not be invoked in procedural mode"),
+        ),
+    ):
+        submit_resp = client.post(
+            "/api/v1/generations",
+            json={"prompt": prompt, "output_format": "glb"},
+        )
+        assert submit_resp.status_code == 202
+        job_id = submit_resp.json()["job_id"]
+
+        status_resp = client.get(f"/api/v1/generations/{job_id}")
+        assert status_resp.status_code == 200
+        job_data = status_resp.json()
+        assert job_data["status"] == "completed"
+        assert job_data["model_url"] == f"/api/v1/generations/{job_id}/asset"
+
+        asset_resp = client.get(job_data["model_url"])
+        assert asset_resp.status_code == 200
+        assert asset_resp.headers["content-type"] == "model/gltf-binary"
+        assert asset_resp.content[:4] == b"glTF"
+
+        reloaded = trimesh.load(
+            trimesh.util.wrap_as_stream(asset_resp.content),
+            file_type="glb",
+            process=False,
+        )
+        loaded_mesh = (
+            trimesh.util.concatenate(list(reloaded.geometry.values()))
+            if isinstance(reloaded, trimesh.Scene)
+            else reloaded
+        )
+        assert len(loaded_mesh.vertices) > 100
+        assert len(loaded_mesh.faces) >= 120
+        assert loaded_mesh.visual.material.baseColorFactor[:3].tolist() == expected_rgb
+
