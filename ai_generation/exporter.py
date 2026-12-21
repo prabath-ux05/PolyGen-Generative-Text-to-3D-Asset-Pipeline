@@ -1,4 +1,4 @@
-﻿"""Export validated 3D meshes into OBJ and GLB formats."""
+"""Export validated 3D meshes into OBJ and GLB formats."""
 
 from pathlib import Path
 from uuid import uuid4
@@ -21,7 +21,17 @@ class MeshExporter:
         self.output_dir = Path(output_dir)
 
     def validate_mesh(self, mesh):
-        """Check whether a mesh contains valid geometry."""
+        """Check whether a mesh (or multi-part Scene) contains valid geometry."""
+        if isinstance(mesh, trimesh.Scene):
+            if len(mesh.geometry) == 0:
+                raise MeshExportError("Scene contains no geometries")
+            for geom_name, geom in mesh.geometry.items():
+                try:
+                    self.validate_mesh(geom)
+                except MeshExportError as exc:
+                    raise MeshExportError(f"Scene geometry '{geom_name}': {exc}") from exc
+            return True
+
         if not isinstance(mesh, trimesh.Trimesh):
             raise MeshExportError(
                 "Input must be a trimesh.Trimesh object"
@@ -82,6 +92,11 @@ class MeshExporter:
             raise MeshExportError(
                 f"Unsupported format: {file_format}. "
                 "Supported formats are OBJ and GLB."
+            )
+
+        if isinstance(mesh, trimesh.Scene) and selected_format != "glb":
+            raise MeshExportError(
+                "Multi-part trimesh.Scene export is supported only for GLB format."
             )
 
         self.validate_mesh(mesh)
