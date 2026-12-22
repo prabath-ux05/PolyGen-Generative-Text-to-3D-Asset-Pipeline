@@ -569,7 +569,9 @@ def test_lock_released_during_mesh_export(tmp_path):
             # Verify lock is not held right now
             was_unlocked_during_export = not self.orchestrator._inference_lock.locked()
             output_file = self.output_dir / f"{filename}.glb"
-            output_file.write_bytes(b"mock-glb-binary")
+            output_file.parent.mkdir(parents=True, exist_ok=True)
+            glb_bytes = mesh.export(file_type="glb")
+            output_file.write_bytes(glb_bytes)
             return output_file
 
     orchestrator = GenerationPipelineOrchestrator(
@@ -635,7 +637,8 @@ def test_dynamic_output_dir_and_injected_exporter_retrieval(tmp_path):
         def export(self, mesh, file_format, filename):
             self.export_called = True
             out_file = second_dir / f"{filename}.glb"
-            out_file.write_bytes(b"custom-injected-bytes")
+            glb_bytes = mesh.export(file_type="glb")
+            out_file.write_bytes(glb_bytes)
             return out_file
 
     injected = CustomInjectedExporter()

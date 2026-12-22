@@ -13,11 +13,16 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 
-from backend.app.core.config import get_pipeline_adapter
+from ai_generation.models.remote_3d_base import RemoteProviderConfigError
+from backend.app.core.config import (
+    get_high_quality_adapter,
+    get_pipeline_adapter,
+)
 from backend.app.schemas.generation import (
     ErrorResponse,
     GenerationRequest,
     OutputFormat,
+    QualityMode,
     ServiceUnavailableResponse,
 )
 from backend.app.schemas.generation_job import (
@@ -69,15 +74,68 @@ def create_generation(
 ) -> GenerationJobResponse:
     """Handle text-to-3D generation request.
 
-    If the generation engine adapter is 'none' or format is OBJ, informs caller that
-    the engine is not yet integrated. Otherwise, creates a job in PENDING state and
-    queues background orchestration.
+    Supports explicit quality_mode separation:
+    - quality_mode='preview' -> deterministic procedural Preview Generation ('synthetic').
+    - quality_mode='high'    -> configured neural engine ('remote' or 'shap_e').
+      Never silently falls back to procedural preview or another engine.
+    - quality_mode=None      -> legacy server default from POLYGEN_PIPELINE_ADAPTER.
     """
-    if adapter == "none":
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Text-to-3D generation engine is not yet integrated.",
-        )
+    resolved_adapter: str
+    generation_engine: str | None = None
+    is_synthetic: bool | None = None
+
+    if request.quality_mode == QualityMode.PREVIEW:
+        resolved_adapter = "synthetic"
+        generation_engine = "procedural_preview"
+        is_synthetic = True
+    elif request.quality_mode == QualityMode.HIGH:
+        hq_engine = get_high_quality_adapter()
+        if hq_engine == "remote":
+            try:
+                pipeline_orchestrator.remote_provider.validate_configuration()
+            except RemoteProviderConfigError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=str(exc),
+                ) from exc
+            resolved_adapter = "remote"
+            generation_engine = f"remote_{pipeline_orchestrator.remote_provider.provider_name}"
+            is_synthetic = False
+        elif hq_engine == "shap_e":
+            resolved_adapter = "neural"
+            generation_engine = "local_shap_e"
+            is_synthetic = False
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "High-quality neural 3D generation is not configured on this server. "
+                    "Set POLYGEN_HIGH_QUALITY_ADAPTER to 'remote' (with FAL_KEY) or 'shap_e'."
+                ),
+            )
+    else:
+        if adapter == "none":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Text-to-3D generation engine is not yet integrated.",
+            )
+        if adapter == "remote":
+            try:
+                pipeline_orchestrator.remote_provider.validate_configuration()
+            except RemoteProviderConfigError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=str(exc),
+                ) from exc
+            generation_engine = f"remote_{pipeline_orchestrator.remote_provider.provider_name}"
+            is_synthetic = False
+        elif adapter == "synthetic":
+            generation_engine = "procedural_preview"
+            is_synthetic = True
+        elif adapter == "neural":
+            generation_engine = "local_shap_e"
+            is_synthetic = False
+        resolved_adapter = adapter
 
     # In Stage 2, only GLB is supported for textured pipeline output
     if request.output_format == OutputFormat.OBJ:
@@ -90,6 +148,9 @@ def create_generation(
     job = generation_job_service.create_job(
         prompt=request.prompt,
         output_format=request.output_format,
+        quality_mode=request.quality_mode,
+        generation_engine=generation_engine,
+        is_synthetic=is_synthetic,
     )
 
     # 2. Queue background pipeline execution
@@ -98,7 +159,8 @@ def create_generation(
         job_id=job.job_id,
         prompt=job.prompt,
         output_format=job.output_format,
-        adapter_name=adapter,
+        adapter_name=resolved_adapter,
+        quality_mode=request.quality_mode,
     )
 
     response.status_code = status.HTTP_202_ACCEPTED

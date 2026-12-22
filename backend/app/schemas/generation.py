@@ -25,6 +25,22 @@ class OutputFormat(str, Enum):
         return None
 
 
+class QualityMode(str, Enum):
+    """Explicit generation quality level separating preview vs neural engines."""
+
+    PREVIEW = "preview"
+    HIGH = "high"
+
+    @classmethod
+    def _missing_(cls, value: Any) -> "QualityMode | None":
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            for member in cls:
+                if member.value == normalized:
+                    return member
+        return None
+
+
 class GenerationRequest(BaseModel):
     """Input payload contract for initiating 3D asset generation."""
 
@@ -39,6 +55,15 @@ class GenerationRequest(BaseModel):
         default=OutputFormat.GLB,
         description="Target 3D file format. Supported options: 'glb', 'obj'.",
         examples=[OutputFormat.GLB],
+    )
+    quality_mode: QualityMode | None = Field(
+        default=None,
+        description=(
+            "Optional generation quality mode: 'preview' (fast deterministic procedural preview) "
+            "or 'high' (neural 3D generation with strict isolation and no procedural fallback). "
+            "When omitted, uses the server's POLYGEN_PIPELINE_ADAPTER default."
+        ),
+        examples=[QualityMode.PREVIEW],
     )
 
     @field_validator("prompt")

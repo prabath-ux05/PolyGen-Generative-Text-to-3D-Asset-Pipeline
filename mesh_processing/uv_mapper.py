@@ -36,9 +36,54 @@ def _generate_face_uv(vertices: np.ndarray) -> np.ndarray:
     return (projected - minimum) / dimensions
 
 
+def compute_crease_normals(
+    mesh: trimesh.Trimesh,
+    crease_angle_deg: float = 45.0,
+) -> np.ndarray:
+    """Compute crease-angle-aware per-face-corner normals for split-vertex meshes.
+
+    Adjacent faces sharing a mesh vertex are averaged only when their angle is
+    within ``crease_angle_deg`` so curved surfaces (tires, cylinders, domes,
+    spheres) shade smoothly while sharp edges (boxes, walls, splitters) remain crisp.
+    """
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    face_normals = np.asarray(mesh.face_normals, dtype=np.float64)
+    face_areas = np.asarray(mesh.area_faces, dtype=np.float64)
+    weighted_fn = face_normals * face_areas[:, None]
+    cos_threshold = float(np.cos(np.radians(crease_angle_deg)))
+
+    # Map each shared vertex index -> list of incident face indices
+    num_verts = len(mesh.vertices)
+    vertex_faces: list[list[int]] = [[] for _ in range(num_verts)]
+    for f_idx, tri in enumerate(faces):
+        vertex_faces[int(tri[0])].append(f_idx)
+        vertex_faces[int(tri[1])].append(f_idx)
+        vertex_faces[int(tri[2])].append(f_idx)
+
+    out_normals = np.empty((len(faces) * 3, 3), dtype=np.float64)
+    for f_idx, tri in enumerate(faces):
+        fn = face_normals[f_idx]
+        for corner, v_idx in enumerate(tri):
+            acc = weighted_fn[f_idx].copy()
+            for adj_idx in vertex_faces[int(v_idx)]:
+                if adj_idx == f_idx:
+                    continue
+                if float(np.dot(fn, face_normals[adj_idx])) >= cos_threshold:
+                    acc += weighted_fn[adj_idx]
+            norm = float(np.linalg.norm(acc))
+            if norm > 1e-12:
+                out_normals[f_idx * 3 + corner] = acc / norm
+            else:
+                out_normals[f_idx * 3 + corner] = fn if float(np.linalg.norm(fn)) > 1e-12 else np.array([0.0, 1.0, 0.0])
+
+    return out_normals
+
+
 def generate_uv(
     mesh: trimesh.Trimesh,
     strategy: str = "planar",
+    preserve_normals: bool = True,
+    crease_angle_deg: float = 45.0,
 ) -> trimesh.Trimesh:
     """
     Generate normalized UV coordinates using a selected strategy.
@@ -84,6 +129,10 @@ def generate_uv(
         mapped_mesh.faces = np.arange(
             len(mesh.faces) * 3
         ).reshape(-1, 3)
+        if preserve_normals:
+            mapped_mesh.vertex_normals = compute_crease_normals(
+                mesh, crease_angle_deg=crease_angle_deg
+            )
 
     else:
         centered = vertices - center
@@ -115,6 +164,8 @@ def generate_uv(
 
         uv = np.column_stack((u, v))
         mapped_mesh = mesh.copy()
+        if preserve_normals and len(mesh.vertex_normals) == len(mesh.vertices):
+            mapped_mesh.vertex_normals = np.asarray(mesh.vertex_normals, dtype=np.float64).copy()
 
     if not np.isfinite(uv).all():
         raise ValueError("Generated UV coordinates contain non-finite values.")

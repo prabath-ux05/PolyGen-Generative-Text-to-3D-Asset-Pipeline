@@ -57,7 +57,7 @@ const SceneEnvironment = memo(function SceneEnvironment({ lightingPreset }) {
       envRenderTarget = pmremGenerator.fromScene(roomScene, 0.04)
       scene.environment = envRenderTarget.texture
       if ('environmentIntensity' in scene) {
-        scene.environmentIntensity = lightingPreset === 'studio' ? 0.85 : lightingPreset === 'soft' ? 0.55 : 0.7
+        scene.environmentIntensity = lightingPreset === 'studio' ? 0.7 : lightingPreset === 'soft' ? 0.4 : 0.55
       }
     } catch {
       // Safe fallback when WebGL context doesn't support PMREM
@@ -108,42 +108,77 @@ const SceneContent = memo(function SceneContent({
       {/* ── Scene Lighting Presets ── */}
       {lightingPreset === 'studio' ? (
         <>
-          <ambientLight intensity={0.4} color="#c7d2fe" />
-          <hemisphereLight args={['#e0e7ff', '#141829', 0.45]} />
+          <ambientLight intensity={0.16} color="#dbeafe" />
+          <hemisphereLight args={['#eef2ff', '#161b2e', 0.25]} />
           <directionalLight
             position={[7, 9, 6]}
-            intensity={1.75}
-            color="#ffffff"
+            intensity={1.55}
+            color="#fffaf0"
             castShadow
-            shadow-mapSize-width={1024}
-            shadow-mapSize-height={1024}
+            shadow-mapSize-width={2048}
+            shadow-mapSize-height={2048}
+            shadow-bias={-0.0004}
+            shadow-normalBias={0.025}
+            shadow-radius={3}
+            shadow-camera-left={-3.5}
+            shadow-camera-right={3.5}
+            shadow-camera-top={3.5}
+            shadow-camera-bottom={-3.5}
+            shadow-camera-near={0.5}
+            shadow-camera-far={22}
           />
-          <directionalLight position={[-5, 6, -6]} intensity={1.15} color="#a5b4fc" />
-          <directionalLight position={[-6, 2, 4]} intensity={0.45} color="#60a5fa" />
-          <directionalLight position={[0, -3, 0]} intensity={0.25} />
+          <directionalLight position={[-6, 5, -5]} intensity={0.65} color="#bfd7ff" />
+          <directionalLight position={[-5, 2.5, 5]} intensity={0.3} color="#93c5fd" />
+          <directionalLight position={[0, -3, 0]} intensity={0.1} />
         </>
       ) : lightingPreset === 'soft' ? (
         <>
-          <ambientLight intensity={0.95} color="#f8fafc" />
-          <hemisphereLight args={['#ffffff', '#334155', 0.5]} />
-          <directionalLight position={[4, 6, 4]} intensity={0.65} color="#fed7aa" />
-          <directionalLight position={[-4, 4, -4]} intensity={0.55} color="#e0e7ff" />
-          <directionalLight position={[0, 5, 0]} intensity={0.4} />
+          <ambientLight intensity={0.45} color="#f8fafc" />
+          <hemisphereLight args={['#ffffff', '#334155', 0.3]} />
+          <directionalLight
+            position={[4, 7, 4]}
+            intensity={0.75}
+            color="#ffedd5"
+            castShadow
+            shadow-mapSize-width={2048}
+            shadow-mapSize-height={2048}
+            shadow-bias={-0.0004}
+            shadow-normalBias={0.025}
+            shadow-radius={4}
+            shadow-camera-left={-3.5}
+            shadow-camera-right={3.5}
+            shadow-camera-top={3.5}
+            shadow-camera-bottom={-3.5}
+            shadow-camera-near={0.5}
+            shadow-camera-far={20}
+          />
+          <directionalLight position={[-4, 4, -4]} intensity={0.35} color="#e0e7ff" />
+          <directionalLight position={[0, 5, 0]} intensity={0.2} />
         </>
       ) : (
         /* Default Balanced Lighting */
         <>
-          <ambientLight intensity={0.68} />
-          <hemisphereLight args={['#e2e8f0', '#181c2e', 0.45]} />
+          <ambientLight intensity={0.22} />
+          <hemisphereLight args={['#e2e8f0', '#141826', 0.25]} />
           <directionalLight
             position={[6, 8, 6]}
-            intensity={1.25}
+            intensity={1.35}
+            color="#fffdf8"
             castShadow
-            shadow-mapSize-width={1024}
-            shadow-mapSize-height={1024}
+            shadow-mapSize-width={2048}
+            shadow-mapSize-height={2048}
+            shadow-bias={-0.0004}
+            shadow-normalBias={0.025}
+            shadow-radius={3}
+            shadow-camera-left={-3.5}
+            shadow-camera-right={3.5}
+            shadow-camera-top={3.5}
+            shadow-camera-bottom={-3.5}
+            shadow-camera-near={0.5}
+            shadow-camera-far={22}
           />
-          <directionalLight position={[-6, 4, -4]} intensity={0.55} />
-          <directionalLight position={[0, -4, 0]} intensity={0.25} />
+          <directionalLight position={[-6, 4.5, -4]} intensity={0.45} color="#c7d2fe" />
+          <directionalLight position={[0, -4, 0]} intensity={0.1} />
         </>
       )}
 
@@ -438,7 +473,13 @@ function ModelViewer({
             shadows
             camera={{ position: defaultCameraPos, fov: DEFAULT_FOV_DEG, near: 0.1, far: 1000 }}
             dpr={[1, 2]}
-            gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
+            gl={{
+              antialias: true,
+              alpha: true,
+              powerPreference: 'high-performance',
+              toneMapping: THREE.ACESFilmicToneMapping,
+              toneMappingExposure: 0.85,
+            }}
           >
             <SceneContent
               modelUrl={currentUrl}

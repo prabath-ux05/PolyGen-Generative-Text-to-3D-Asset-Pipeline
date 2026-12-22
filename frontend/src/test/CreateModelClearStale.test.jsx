@@ -100,4 +100,42 @@ describe('CreateModel stale model clearing', () => {
       expect(screen.getByTestId('viewer-error').textContent).toContain('Engine unavailable')
     })
   })
+
+  it('rejects a completed response whose model_url belongs to a different task ID', async () => {
+    const taskId = '550e8400-e29b-41d4-a716-446655440aaa'
+    const wrongId = '550e8400-e29b-41d4-a716-446655440bbb'
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 202,
+      json: async () => ({
+        job_id: taskId,
+        prompt: 'A futuristic electric hypercar',
+        output_format: 'glb',
+        status: 'completed',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        error_message: null,
+        model_url: `/api/v1/generations/${wrongId}/asset`,
+      }),
+    })
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <AssetProvider>
+            <CreateModel />
+          </AssetProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    )
+
+    const textarea = screen.getByLabelText('3D model description prompt')
+    fireEvent.change(textarea, { target: { value: 'A futuristic electric hypercar' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Generate 3D model' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('viewer-url').textContent).toBe('EMPTY')
+      expect(screen.getByTestId('viewer-error').textContent).toContain('does not match the current generation task ID')
+    })
+  })
 })

@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   classifyModelUrl,
   classifyLoaderError,
+  computeCreaseNormalsForGeometry,
   disposeThreeObject,
   inspectGlbCompatibility,
 } from './viewerUtils.js'
@@ -119,7 +120,7 @@ function ModelLoader({
 
             if (geometry) {
               if (!geometry.attributes.normal) {
-                geometry.computeVertexNormals()
+                computeCreaseNormalsForGeometry(geometry, 45)
               }
 
               const posAttr = geometry.attributes.position
@@ -136,6 +137,13 @@ function ModelLoader({
 
             if (isGLTF && child.material) {
               hasEmbeddedMaterials = true
+              const matList = Array.isArray(child.material) ? child.material : [child.material]
+              for (const mat of matList) {
+                if (mat && typeof mat.envMapIntensity === 'number') {
+                  const isGlossyOrMetal = (mat.metalness ?? 0) >= 0.5 || (mat.roughness ?? 1) <= 0.25
+                  mat.envMapIntensity = isGlossyOrMetal ? 1.15 : 0.9
+                }
+              }
               child.userData.__originalMaterial = child.material
               setMaterialWireframe(child.material, wireframeRef.current)
             } else {

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from backend.app.schemas.generation import OutputFormat
+from backend.app.schemas.generation import OutputFormat, QualityMode
 from backend.app.schemas.generation_job import (
     GenerationJobResponse,
     GenerationJobStatus,
@@ -47,6 +47,10 @@ class GenerationJobService:
         self,
         prompt: str,
         output_format: OutputFormat = OutputFormat.GLB,
+        quality_mode: QualityMode | None = None,
+        generation_engine: str | None = None,
+        is_synthetic: bool | None = None,
+        stage_message: str | None = None,
     ) -> GenerationJobResponse:
         """Create and register a new generation job with status PENDING.
 
@@ -69,6 +73,10 @@ class GenerationJobService:
             updated_at=now,
             error_message=None,
             model_url=None,
+            quality_mode=quality_mode,
+            generation_engine=generation_engine,
+            is_synthetic=is_synthetic,
+            stage_message=stage_message,
         )
 
         self._jobs[job_id] = job
@@ -94,6 +102,9 @@ class GenerationJobService:
         new_status: GenerationJobStatus | str,
         error_message: str | None = None,
         model_url: str | None = None,
+        stage_message: str | None = None,
+        generation_engine: str | None = None,
+        is_synthetic: bool | None = None,
     ) -> GenerationJobResponse:
         """Update the status of an existing generation job according to lifecycle transition rules.
 
@@ -141,9 +152,47 @@ class GenerationJobService:
                 "updated_at": now,
                 "error_message": resolved_error,
                 "model_url": resolved_model_url,
+                "stage_message": stage_message if stage_message is not None else current_job.stage_message,
+                "generation_engine": (
+                    generation_engine
+                    if generation_engine is not None
+                    else current_job.generation_engine
+                ),
+                "is_synthetic": (
+                    is_synthetic if is_synthetic is not None else current_job.is_synthetic
+                ),
             }
         )
 
+        self._jobs[parsed_id] = updated_job
+        return updated_job
+
+    def update_job_stage(
+        self,
+        job_id: UUID | str,
+        stage_message: str,
+        generation_engine: str | None = None,
+        is_synthetic: bool | None = None,
+    ) -> GenerationJobResponse | None:
+        """Update honest stage progress metadata on a non-terminal job."""
+        parsed_id = self._parse_uuid(job_id)
+        if parsed_id is None or parsed_id not in self._jobs:
+            return None
+        current_job = self._jobs[parsed_id]
+        updated_job = current_job.model_copy(
+            update={
+                "updated_at": datetime.now(timezone.utc),
+                "stage_message": stage_message,
+                "generation_engine": (
+                    generation_engine
+                    if generation_engine is not None
+                    else current_job.generation_engine
+                ),
+                "is_synthetic": (
+                    is_synthetic if is_synthetic is not None else current_job.is_synthetic
+                ),
+            }
+        )
         self._jobs[parsed_id] = updated_job
         return updated_job
 

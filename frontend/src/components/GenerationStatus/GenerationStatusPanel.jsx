@@ -74,6 +74,18 @@ export function GenerationStatusPanel({
     : null
   const completedModelUrl = job.resolved_model_url || job.model_url || ''
   const hasValidModelUrl = Boolean(completedModelUrl) && !job.model_url_error
+  const engineLabel =
+    job.generation_engine === 'procedural_preview'
+      ? 'Procedural Preview'
+      : job.generation_engine === 'local_shap_e'
+      ? 'Local Shap-E (Experimental)'
+      : job.generation_engine?.startsWith('remote_')
+      ? `Neural 3D (${job.generation_engine.replace('remote_', '')})`
+      : job.quality_mode === 'high'
+      ? 'High-Quality Neural 3D'
+      : job.quality_mode === 'preview'
+      ? 'Procedural Preview'
+      : null
 
   return (
     <div
@@ -159,6 +171,12 @@ export function GenerationStatusPanel({
             <span>Format: {String(job.output_format).toUpperCase()}</span>
           </div>
         )}
+        {engineLabel && (
+          <div className="gen-status-meta-item" data-testid="generation-engine-label">
+            <Info size={12} />
+            <span>Engine: {engineLabel}</span>
+          </div>
+        )}
       </div>
 
       {/* ── Status-Specific Design ── */}
@@ -185,7 +203,7 @@ export function GenerationStatusPanel({
                   <span className="gen-progress-percent">{clampedProgress}%</span>
                 )}
               </div>
-              <p>Your 3D model is being generated from your prompt on the backend.</p>
+              <p>{job.stage_message || 'Your 3D model is being generated from your prompt on the backend.'}</p>
             </div>
           </div>
 
