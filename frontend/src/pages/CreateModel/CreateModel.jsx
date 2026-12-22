@@ -22,6 +22,7 @@ function CreateModel() {
   const passedAsset = location.state?.asset || null
 
   const [quality, setQuality]   = useState('Standard')
+  const [qualityMode, setQualityMode] = useState('preview')
   const [format, setFormat]     = useState('GLB')
   const [style, setStyle]       = useState('Realistic')
   const [polyTarget, setPolyTarget] = useState(10000)
@@ -58,6 +59,19 @@ function CreateModel() {
         return
       }
 
+      // Ensure the resolved backend asset URL belongs to the completed task ID
+      if (completedJob?.job_id && !completedJob?.is_mock) {
+        const assetMatch = resolvedUrl.match(/\/api\/v1\/generations\/([^/?#]+)\/(?:asset|download)/i)
+        if (assetMatch && assetMatch[1] !== String(completedJob.job_id)) {
+          setActiveModelUrl('')
+          setViewerExternalError({
+            type: 'invalid',
+            message: 'Returned model URL does not match the current generation task ID.',
+          })
+          return
+        }
+      }
+
       setViewerExternalError(null)
       setActiveModelUrl(resolvedUrl)
     },
@@ -68,7 +82,7 @@ function CreateModel() {
     setActiveModelUrl('')
     if (failedJob?.error_message) {
       setViewerExternalError({
-        type: 'invalid',
+        type: failedJob?.isServiceUnavailable ? 'unavailable' : 'invalid',
         message: failedJob.error_message,
       })
     }
@@ -98,7 +112,7 @@ function CreateModel() {
     setViewerExternalError(null)
     setActiveModelUrl('')
     const targetFormat = (outputFormat || format || 'glb').toLowerCase()
-    await submitGenerationRequest(promptText, targetFormat)
+    await submitGenerationRequest(promptText, targetFormat, qualityMode)
   }
 
   const effectiveCanDownload = Boolean(
@@ -206,6 +220,8 @@ function CreateModel() {
                   ? currentJob.prompt.length > 25
                     ? currentJob.prompt.slice(0, 25) + '…'
                     : currentJob.prompt
+                  : viewerExternalError
+                  ? 'No Model Loaded'
                   : passedAsset?.name || 'Sample Crystal (Test GLB)'
               }
               height="480px"
@@ -234,7 +250,30 @@ function CreateModel() {
 
           <div className="create-config-notice">
             <Info size={12} />
-            <span>Backend pipeline accepts natural-language prompt and GLB output format; viewer/mesh options apply as studio preferences.</span>
+            <span>Preview uses fast procedural geometry. High Quality runs strictly on the configured neural 3D engine with no procedural fallback.</span>
+          </div>
+
+          {/* Generation Mode */}
+          <div className="create-config-group">
+            <label className="create-config-label">Generation Mode</label>
+            <div className="create-option-grid create-option-grid-col">
+              <button
+                type="button"
+                className={`create-option-btn create-option-btn-wide ${qualityMode === 'preview' ? 'create-option-active' : ''}`}
+                onClick={() => setQualityMode('preview')}
+                aria-pressed={qualityMode === 'preview'}
+              >
+                Preview (Procedural)
+              </button>
+              <button
+                type="button"
+                className={`create-option-btn create-option-btn-wide ${qualityMode === 'high' ? 'create-option-active' : ''}`}
+                onClick={() => setQualityMode('high')}
+                aria-pressed={qualityMode === 'high'}
+              >
+                High Quality (Neural 3D)
+              </button>
+            </div>
           </div>
 
           {/* Quality */}

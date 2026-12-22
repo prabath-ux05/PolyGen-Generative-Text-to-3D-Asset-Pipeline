@@ -212,16 +212,133 @@ export function computeCameraPosition(presetKey = 'reset', boundingRadius = 2.0,
 }
 
 /**
- * Inspects a loaded Three.js object/scene for UV coordinates, embedded PBR textures,
+ * Computes crease-angle-aware smooth vertex normals ONLY when a BufferGeometry
+ * lacks authored NORMAL attributes. Works on both indexed and split-vertex meshes
+ * so curved surfaces (tires, cylinders, spheres) shade smoothly while sharp edges stay crisp.
+ */
+export function computeCreaseNormalsForGeometry(geometry, creaseAngleDeg = 45) {
+  if (!geometry || !geometry.attributes?.position) return false
+  if (geometry.attributes.normal) return false
+
+  const posAttr = geometry.attributes.position
+  const vertexCount = posAttr.count
+  const indexAttr = geometry.index
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(vertexCount / 3)
+  if (triCount <= 0) {
+    geometry.computeVertexNormals()
+    return true
+  }
+
+  const getIdx = (k) => (indexAttr ? indexAttr.getX(k) : k)
+  const cosThreshold = Math.cos((creaseAngleDeg * Math.PI) / 180)
+  const QUANT = 10000 // 0.0001 m spatial hash bucket for matching split coincident vertices
+
+  const faceNormals = new Float32Array(triCount * 3)
+  const faceAreas = new Float32Array(triCount)
+  const vertexBuckets = new Map()
+  const triKeys = new Array(triCount * 3)
+
+  const ax = new THREE.Vector3()
+  const bx = new THREE.Vector3()
+  const cx = new THREE.Vector3()
+  const ab = new THREE.Vector3()
+  const ac = new THREE.Vector3()
+  const cross = new THREE.Vector3()
+
+  for (let t = 0; t < triCount; t += 1) {
+    const i0 = getIdx(t * 3)
+    const i1 = getIdx(t * 3 + 1)
+    const i2 = getIdx(t * 3 + 2)
+    ax.fromBufferAttribute(posAttr, i0)
+    bx.fromBufferAttribute(posAttr, i1)
+    cx.fromBufferAttribute(posAttr, i2)
+    ab.subVectors(bx, ax)
+    ac.subVectors(cx, ax)
+    cross.crossVectors(ab, ac)
+    const area2 = cross.length()
+    faceAreas[t] = area2 * 0.5
+    if (area2 > 1e-12) {
+      cross.multiplyScalar(1 / area2)
+    } else {
+      cross.set(0, 1, 0)
+    }
+    faceNormals[t * 3] = cross.x
+    faceNormals[t * 3 + 1] = cross.y
+    faceNormals[t * 3 + 2] = cross.z
+
+    const corners = [
+      [i0, ax],
+      [i1, bx],
+      [i2, cx],
+    ]
+    for (let c = 0; c < 3; c += 1) {
+      const pt = corners[c][1]
+      const key = `${Math.round(pt.x * QUANT)}_${Math.round(pt.y * QUANT)}_${Math.round(pt.z * QUANT)}`
+      triKeys[t * 3 + c] = key
+      let list = vertexBuckets.get(key)
+      if (!list) {
+        list = []
+        vertexBuckets.set(key, list)
+      }
+      list.push(t)
+    }
+  }
+
+  const normals = new Float32Array(vertexCount * 3)
+  for (let t = 0; t < triCount; t += 1) {
+    const fnx = faceNormals[t * 3]
+    const fny = faceNormals[t * 3 + 1]
+    const fnz = faceNormals[t * 3 + 2]
+    for (let c = 0; c < 3; c += 1) {
+      const vIdx = getIdx(t * 3 + c)
+      const list = vertexBuckets.get(triKeys[t * 3 + c]) || []
+      let sx = 0
+      let sy = 0
+      let sz = 0
+      for (let j = 0; j < list.length; j += 1) {
+        const adj = list[j]
+        const anx = faceNormals[adj * 3]
+        const any = faceNormals[adj * 3 + 1]
+        const anz = faceNormals[adj * 3 + 2]
+        const dot = fnx * anx + fny * any + fnz * anz
+        if (adj === t || dot >= cosThreshold) {
+          const w = faceAreas[adj] || 1
+          sx += anx * w
+          sy += any * w
+          sz += anz * w
+        }
+      }
+      const len = Math.hypot(sx, sy, sz)
+      if (len > 1e-12) {
+        normals[vIdx * 3] = sx / len
+        normals[vIdx * 3 + 1] = sy / len
+        normals[vIdx * 3 + 2] = sz / len
+      } else {
+        normals[vIdx * 3] = fnx
+        normals[vIdx * 3 + 1] = fny
+        normals[vIdx * 3 + 2] = fnz
+      }
+    }
+  }
+
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  return true
+}
+
+/**
+ * Inspects a loaded Three.js object/scene for UV coordinates, normals, embedded PBR textures,
  * and material properties compatible with PolyGen's mesh/texture processing pipeline.
  */
 export function inspectGlbCompatibility(rootObject) {
   const report = {
     meshCount: 0,
     uvMeshCount: 0,
+    normalMeshCount: 0,
     hasUV: false,
+    hasNormals: false,
     hasEmbeddedMaterials: false,
     hasEmbeddedTexture: false,
+    missingTextureCount: 0,
     materialNames: [],
     metallicFactor: null,
     roughnessFactor: null,
@@ -241,6 +358,9 @@ export function inspectGlbCompatibility(rootObject) {
     if (child.geometry?.attributes?.uv) {
       report.uvMeshCount += 1
     }
+    if (child.geometry?.attributes?.normal) {
+      report.normalMeshCount += 1
+    }
 
     const materials = Array.isArray(child.material)
       ? child.material
@@ -257,18 +377,25 @@ export function inspectGlbCompatibility(rootObject) {
         report.materialNames.push(mat.name)
       }
 
-      if (
-        mat.map ||
-        mat.normalMap ||
-        mat.roughnessMap ||
-        mat.metalnessMap ||
-        mat.emissiveMap ||
-        mat.aoMap
-      ) {
+      const colorTextures = [mat.map, mat.emissiveMap]
+      for (const tex of colorTextures) {
+        if (!tex) continue
         report.hasEmbeddedTexture = true
-        if (mat.map && mat.map.colorSpace !== THREE.SRGBColorSpace) {
-          mat.map.colorSpace = THREE.SRGBColorSpace
-          mat.map.needsUpdate = true
+        if (!tex.image) report.missingTextureCount += 1
+        if (tex.colorSpace !== THREE.SRGBColorSpace) {
+          tex.colorSpace = THREE.SRGBColorSpace
+          tex.needsUpdate = true
+        }
+      }
+
+      const dataTextures = [mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]
+      for (const tex of dataTextures) {
+        if (!tex) continue
+        report.hasEmbeddedTexture = true
+        if (!tex.image) report.missingTextureCount += 1
+        if (tex.colorSpace !== THREE.NoColorSpace) {
+          tex.colorSpace = THREE.NoColorSpace
+          tex.needsUpdate = true
         }
       }
 
@@ -285,5 +412,6 @@ export function inspectGlbCompatibility(rootObject) {
   })
 
   report.hasUV = report.meshCount > 0 && report.uvMeshCount > 0
+  report.hasNormals = report.meshCount > 0 && report.normalMeshCount === report.meshCount
   return report
 }

@@ -252,6 +252,10 @@ export function useGenerationMonitor({
             updated_at: jobData.updated_at || jobData.created_at,
             error_message: jobData.error_message || null,
             model_url: jobData.model_url || null,
+            ...(jobData.quality_mode ? { quality_mode: jobData.quality_mode } : {}),
+            ...(jobData.generation_engine ? { generation_engine: jobData.generation_engine } : {}),
+            ...(typeof jobData.is_synthetic === 'boolean' ? { is_synthetic: jobData.is_synthetic } : {}),
+            ...(jobData.stage_message ? { stage_message: jobData.stage_message } : {}),
             ...(typeof jobData.progress === 'number' ? { progress: jobData.progress } : {}),
             is_mock: false,
             jobMissing: false,
@@ -367,7 +371,7 @@ export function useGenerationMonitor({
   )
 
   const submitGenerationRequest = useCallback(
-    async (promptText, outputFormat = 'glb') => {
+    async (promptText, outputFormat = 'glb', qualityMode = null) => {
       if (isSubmittingRef.current || isPollingRef.current || isSimulatingRef.current) {
         return null
       }
@@ -391,6 +395,7 @@ export function useGenerationMonitor({
         const response = await submitGeneration({
           prompt: promptText,
           outputFormat,
+          qualityMode,
           signal: controller.signal,
         })
 
@@ -409,6 +414,10 @@ export function useGenerationMonitor({
           updated_at: response.updated_at || response.created_at || new Date().toISOString(),
           error_message: response.error_message || null,
           model_url: response.model_url || null,
+          ...(response.quality_mode ? { quality_mode: response.quality_mode } : (qualityMode ? { quality_mode: qualityMode } : {})),
+          ...(response.generation_engine ? { generation_engine: response.generation_engine } : {}),
+          ...(typeof response.is_synthetic === 'boolean' ? { is_synthetic: response.is_synthetic } : {}),
+          ...(response.stage_message ? { stage_message: response.stage_message } : {}),
           ...(typeof response.progress === 'number' ? { progress: response.progress } : {}),
           is_mock: false,
           jobMissing: false,

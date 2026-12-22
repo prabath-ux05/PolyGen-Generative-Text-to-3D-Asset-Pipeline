@@ -11,13 +11,23 @@ import trimesh
 
 from ai_generation.exporter import MeshExporter
 from ai_generation.generation_validator import MeshValidator
-from backend.app.schemas.generation import OutputFormat
+from ai_generation.glb_validator import validate_glb_file
+from ai_generation.models.remote_3d_base import (
+    Remote3DProvider,
+    RemoteGenerationStage,
+    RemoteProviderConfigError,
+    RemoteProviderError,
+    RemoteProviderResponseError,
+    RemoteProviderTimeoutError,
+)
+from ai_generation.models.remote_provider_registry import build_remote_3d_provider
+from backend.app.schemas.generation import OutputFormat, QualityMode
 from backend.app.schemas.generation_job import GenerationJobStatus
 from backend.app.services.generation_job_service import (
     GenerationJobService,
     generation_job_service,
 )
-from backend.app.services.prompt_interpreter import UnsupportedPromptError
+from backend.app.services.prompt_interpreter import UnsupportedPromptError, interpret_prompt
 from backend.app.services.synthetic_adapter import SyntheticGeometryAdapter
 from mesh_processing.mesh_inspector import inspect_mesh
 from mesh_processing.uv_mapper import generate_uv
@@ -34,6 +44,38 @@ class PipelineExecutionError(Exception):
     pass
 
 
+_COMPLEX_PROCEDURAL_CATEGORIES = frozenset(
+    {"car", "table", "chair", "spaceship", "castle", "robot"}
+)
+
+
+def verify_exported_glb(
+    export_path: Path,
+    expected_multi_part: bool = False,
+) -> dict[str, Any]:
+    """Independently verify that an exported GLB file is valid and non-empty."""
+    report = validate_glb_file(
+        export_path,
+        expected_multi_part=expected_multi_part,
+    )
+    if not report.valid:
+        raise PipelineExecutionError("; ".join(report.errors))
+
+    return {
+        "bytes": report.bytes,
+        "scenes": report.scenes,
+        "nodes": report.nodes,
+        "meshes": report.meshes,
+        "primitives": report.primitives,
+        "materials": report.materials,
+        "textures": report.textures,
+        "triangles": report.triangles,
+        "has_normals": report.has_normals,
+        "has_uvs": report.has_uvs,
+        "warnings": list(report.warnings),
+    }
+
+
 def sanitize_pipeline_error(exc: Exception) -> str:
     """Convert an internal pipeline exception into a safe, client-facing error message.
 
@@ -42,8 +84,17 @@ def sanitize_pipeline_error(exc: Exception) -> str:
     """
     msg = str(exc)
 
+    if isinstance(exc, (RemoteProviderConfigError, RemoteProviderTimeoutError, RemoteProviderResponseError, RemoteProviderError)):
+        return str(exc)
+
     if isinstance(exc, UnsupportedPromptError):
         return str(exc)
+
+    if isinstance(exc, PipelineExecutionError) and (
+        "Exported GLB file" in msg
+        or "placeholder primitive" in msg
+    ):
+        return msg
 
     if "Only GLB format is supported" in msg or "not yet supported" in msg:
         return "Requested 3D format is not supported for textured pipeline export."
@@ -73,6 +124,7 @@ class GenerationPipelineOrchestrator:
         job_service: GenerationJobService | None = None,
         output_dir: Path | str | None = None,
         neural_adapter: Any | None = None,
+        remote_provider: Remote3DProvider | None = None,
         exporter: Any | None = None,
     ):
         self.job_service = job_service or generation_job_service
@@ -81,7 +133,19 @@ class GenerationPipelineOrchestrator:
         self.mesh_validator = MeshValidator()
         self._exporter: Any | None = exporter
         self._neural_adapter = neural_adapter
+        self._remote_provider: Remote3DProvider | None = remote_provider
         self._inference_lock = threading.Lock()
+
+    @property
+    def remote_provider(self) -> Remote3DProvider:
+        """Lazily initialize and return the configured remote 3D provider."""
+        if self._remote_provider is None:
+            self._remote_provider = build_remote_3d_provider()
+        return self._remote_provider
+
+    @remote_provider.setter
+    def remote_provider(self, val: Remote3DProvider | None) -> None:
+        self._remote_provider = val
 
     @property
     def exporter(self) -> Any:
@@ -109,6 +173,7 @@ class GenerationPipelineOrchestrator:
         prompt: str,
         output_format: OutputFormat = OutputFormat.GLB,
         adapter_name: str = "synthetic",
+        quality_mode: QualityMode | None = None,
     ) -> Path:
         """Execute the end-to-end generation, inspection, UV mapping, material, and export workflow.
 
@@ -116,7 +181,8 @@ class GenerationPipelineOrchestrator:
             job_id: Unique UUID of the generation job.
             prompt: Text prompt describing the target asset.
             output_format: Target 3D file format (defaults to GLB).
-            adapter_name: Generation adapter ("synthetic" or "neural").
+            adapter_name: Generation adapter ("synthetic", "neural", or "remote").
+            quality_mode: Optional explicit QualityMode ("preview" or "high").
 
         Returns:
             The Path to the exported 3D asset file.
@@ -126,11 +192,27 @@ class GenerationPipelineOrchestrator:
         """
         parsed_id = UUID(str(job_id))
 
+        if adapter_name == "synthetic":
+            engine_label = "procedural_preview"
+            is_synthetic_flag = True
+        elif adapter_name == "neural":
+            engine_label = "local_shap_e"
+            is_synthetic_flag = False
+        elif adapter_name == "remote":
+            engine_label = f"remote_{self.remote_provider.provider_name}"
+            is_synthetic_flag = False
+        else:
+            engine_label = None
+            is_synthetic_flag = None
+
         # 1. Transition job to PROCESSING
         try:
             self.job_service.update_job_status(
                 job_id=parsed_id,
                 new_status=GenerationJobStatus.PROCESSING,
+                generation_engine=engine_label,
+                is_synthetic=is_synthetic_flag,
+                stage_message="Initializing generation pipeline",
             )
         except Exception as exc:
             logger.error(f"Failed to transition job {parsed_id} to PROCESSING: {exc}")
@@ -151,7 +233,52 @@ class GenerationPipelineOrchestrator:
 
             t_start = time.perf_counter()
 
-            # 3. Adapter selection
+            # Remote high-quality provider path (strictly isolated — zero fallback to synthetic/Shap-E)
+            if adapter_name == "remote":
+                self.output_dir.mkdir(parents=True, exist_ok=True)
+                target_glb_path = (self.output_dir / f"{parsed_id}.glb").resolve()
+
+                def _on_stage(stage: RemoteGenerationStage) -> None:
+                    self.job_service.update_job_stage(
+                        parsed_id,
+                        stage_message=stage.message,
+                        generation_engine=engine_label,
+                        is_synthetic=False,
+                    )
+
+                remote_result = self.remote_provider.generate_glb(
+                    prompt=prompt,
+                    output_path=target_glb_path,
+                    on_stage=_on_stage,
+                )
+                export_path = Path(remote_result.glb_path)
+                glb_stats = verify_exported_glb(export_path, expected_multi_part=False)
+                t_end = time.perf_counter()
+
+                logger.info(
+                    "Pipeline completed job=%s adapter=remote provider=%s models=%s "
+                    "bytes=%d glb_stats=%s stage_timings=%s total_ms=%.1f",
+                    parsed_id,
+                    remote_result.provider,
+                    remote_result.models_used,
+                    remote_result.file_size_bytes,
+                    glb_stats,
+                    remote_result.stage_timings_ms,
+                    (t_end - t_start) * 1000.0,
+                )
+
+                model_url = f"/api/v1/generations/{parsed_id}/asset"
+                self.job_service.update_job_status(
+                    job_id=parsed_id,
+                    new_status=GenerationJobStatus.COMPLETED,
+                    model_url=model_url,
+                    generation_engine=engine_label,
+                    is_synthetic=False,
+                    stage_message="Remote 3D asset verified and ready",
+                )
+                return export_path
+
+            # 3. Adapter selection (synthetic preview or local experimental Shap-E)
             if adapter_name == "synthetic":
                 raw_asset = SyntheticGeometryAdapter.generate_scene(prompt=prompt)
             elif adapter_name == "neural":
@@ -279,10 +406,27 @@ class GenerationPipelineOrchestrator:
                 file_format=format_value.lower(),
                 filename=str(parsed_id),
             )
+
+            # 8b. Independently verify the exported GLB before marking job COMPLETED
+            if format_value.lower() == "glb":
+                parsed_for_check = (
+                    interpret_prompt(prompt) if adapter_name == "synthetic" else None
+                )
+                expect_multi_part = bool(
+                    adapter_name == "synthetic"
+                    and parsed_for_check is not None
+                    and parsed_for_check.category in _COMPLEX_PROCEDURAL_CATEGORIES
+                )
+                glb_stats = verify_exported_glb(
+                    Path(export_path),
+                    expected_multi_part=expect_multi_part,
+                )
+            else:
+                glb_stats = None
             t_end = time.perf_counter()
 
             logger.info(
-                "Pipeline completed job=%s adapter=%s parts=%d verts=%d faces=%d "
+                "Pipeline completed job=%s adapter=%s parts=%d verts=%d faces=%d glb_stats=%s "
                 "gen_ms=%.1f validate_ms=%.1f inspect_ms=%.1f uv_ms=%.1f mat_ms=%.1f "
                 "export_ms=%.1f total_ms=%.1f",
                 parsed_id,
@@ -290,6 +434,7 @@ class GenerationPipelineOrchestrator:
                 part_count,
                 total_verts,
                 total_faces,
+                glb_stats,
                 (t_gen - t_start) * 1000.0,
                 val_ms,
                 insp_ms,
@@ -307,6 +452,9 @@ class GenerationPipelineOrchestrator:
                 job_id=parsed_id,
                 new_status=GenerationJobStatus.COMPLETED,
                 model_url=model_url,
+                generation_engine=engine_label,
+                is_synthetic=is_synthetic_flag,
+                stage_message="3D asset verified and ready",
             )
 
             return export_path

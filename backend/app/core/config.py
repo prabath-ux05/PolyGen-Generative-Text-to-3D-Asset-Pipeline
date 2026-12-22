@@ -59,12 +59,27 @@ def get_cors_origins() -> list[str]:
 
 # Pipeline adapter mode configuration:
 # "none" -> unintegrated (returns 503 per scaffold contracts)
-# "synthetic" -> isolated deterministic geometry generation (Stage 2)
-# "neural" -> live neural inference
+# "synthetic" -> isolated deterministic geometry generation (Preview Generation)
+# "neural" -> live local experimental neural inference (Shap-E)
+# "remote" -> remote high-quality neural provider (e.g. fal.ai FLUX schnell -> TRELLIS)
 DEFAULT_PIPELINE_ADAPTER: str = "none"
+DEFAULT_HIGH_QUALITY_ADAPTER: str = "none"
+DEFAULT_REMOTE_3D_PROVIDER: str = "fal_trellis"
 
 
 def get_pipeline_adapter() -> str:
-    """Retrieve active pipeline adapter from environment or default."""
+    """Retrieve active legacy/default pipeline adapter from environment or default."""
     _load_server_dotenv()
     return os.getenv("POLYGEN_PIPELINE_ADAPTER", DEFAULT_PIPELINE_ADAPTER).strip().lower()
+
+
+def get_high_quality_adapter() -> str:
+    """Retrieve engine for explicit quality_mode='high' ('none', 'remote', or 'shap_e')."""
+    _load_server_dotenv()
+    return os.getenv("POLYGEN_HIGH_QUALITY_ADAPTER", DEFAULT_HIGH_QUALITY_ADAPTER).strip().lower()
+
+
+def get_remote_3d_provider_name() -> str:
+    """Retrieve configured remote 3D provider identifier."""
+    _load_server_dotenv()
+    return os.getenv("POLYGEN_REMOTE_3D_PROVIDER", DEFAULT_REMOTE_3D_PROVIDER).strip().lower()

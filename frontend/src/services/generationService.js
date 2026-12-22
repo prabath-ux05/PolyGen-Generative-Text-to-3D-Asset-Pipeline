@@ -18,6 +18,11 @@ export const OutputFormat = Object.freeze({
   GLB: 'glb',
 })
 
+export const QualityMode = Object.freeze({
+  PREVIEW: 'preview',
+  HIGH: 'high',
+})
+
 export const GenerationJobStatus = Object.freeze({
   PENDING: 'pending',
   PROCESSING: 'processing',
@@ -392,7 +397,7 @@ export async function checkBackendHealth(options = {}) {
  * @param {AbortSignal} [params.signal] - Optional abort signal for cancellation.
  * @returns {Promise<Object>} Backend generation job response or throws typed error.
  */
-export async function submitGeneration({ prompt, outputFormat = OutputFormat.GLB, signal }) {
+export async function submitGeneration({ prompt, outputFormat = OutputFormat.GLB, qualityMode = null, signal }) {
   // 1. Client-side validation against backend constraints
   const validation = validatePrompt(prompt)
   if (!validation.valid) {
@@ -410,6 +415,15 @@ export async function submitGeneration({ prompt, outputFormat = OutputFormat.GLB
   const payload = {
     prompt: validation.sanitized,
     output_format: normalizedFormat,
+  }
+  if (qualityMode) {
+    const normalizedMode = String(qualityMode).toLowerCase()
+    if (normalizedMode !== QualityMode.PREVIEW && normalizedMode !== QualityMode.HIGH) {
+      throw new ValidationError(
+        `Unsupported quality mode '${qualityMode}'. Must be 'preview' or 'high'.`
+      )
+    }
+    payload.quality_mode = normalizedMode
   }
 
   const baseUrl = getApiBaseUrl()

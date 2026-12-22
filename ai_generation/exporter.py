@@ -106,7 +106,10 @@ class MeshExporter:
         )
 
         try:
-            exported_data = mesh.export(file_type=selected_format)
+            if selected_format == "glb":
+                exported_data = mesh.export(file_type="glb", include_normals=True)
+            else:
+                exported_data = mesh.export(file_type=selected_format)
 
             if isinstance(exported_data, str):
                 exported_data = exported_data.encode("utf-8")

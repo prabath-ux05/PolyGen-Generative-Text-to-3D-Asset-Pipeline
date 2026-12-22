@@ -340,3 +340,161 @@ def test_orchestrator_neural_mode_never_falls_back_to_synthetic(tmp_path):
     updated = generation_job_service.get_job(job.job_id)
     assert updated.status.value == "failed"
     assert updated.model_url is None
+
+
+EXACT_REPRO_HYPERCAR_PROMPT = (
+    "A futuristic electric hypercar with an aerodynamic low-profile body, "
+    "aggressive front splitter, sculpted side air intakes, LED headlights, "
+    "panoramic glass canopy, wide performance tires, carbon-fiber details, "
+    "and metallic crimson-red paint."
+)
+
+
+@pytest.mark.parametrize(
+    "prompt,expected_category,min_meshes,min_materials,required_nodes",
+    [
+        (
+            EXACT_REPRO_HYPERCAR_PROMPT,
+            "car",
+            85,
+            8,
+            ("body_shell_main", "front_splitter", "side_intake_left", "headlight_lens_left", "cabin_glasshouse", "tire_front_left", "spoiler_blade"),
+        ),
+        (
+            "A wooden dining table",
+            "table",
+            20,
+            3,
+            ("tabletop_main", "apron_front", "leg_fl", "stretcher_center_rail"),
+        ),
+        (
+            "A modern office chair",
+            "chair",
+            24,
+            3,
+            ("base_hub", "caster_wheel_1", "seat_cushion", "backrest_cushion", "headrest_pad"),
+        ),
+        (
+            "A futuristic spaceship",
+            "spaceship",
+            38,
+            5,
+            ("fuselage_core", "nose_cone", "cockpit_canopy", "wing_main_port", "thruster_core_outer_port"),
+        ),
+        (
+            "A castle",
+            "castle",
+            80,
+            5,
+            ("foundation_plinth", "curtain_wall_back", "tower_shaft_fl", "tower_roof_fl", "gate_door_wood", "keep_main_body"),
+        ),
+        (
+            "A humanoid robot",
+            "robot",
+            55,
+            3,
+            ("foot_sole_left", "knee_joint_left", "torso_chest", "chest_reactor_core", "head_helmet", "shoulder_joint_left", "hand_palm_left"),
+        ),
+    ],
+)
+def test_exact_exported_glb_verified_for_repro_hypercar_and_all_categories(
+    monkeypatch, tmp_path, prompt, expected_category, min_meshes, min_materials, required_nodes
+):
+    from backend.app.services.pipeline_orchestrator import verify_exported_glb
+
+    monkeypatch.setenv("POLYGEN_PIPELINE_ADAPTER", "synthetic")
+    custom_dir = tmp_path / "assets"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+
+    parsed = interpret_prompt(prompt)
+    assert parsed.category == expected_category
+
+    with patch.object(pipeline_orchestrator, "output_dir", custom_dir):
+        submit_resp = client.post(
+            "/api/v1/generations",
+            json={"prompt": prompt, "output_format": "glb"},
+        )
+        assert submit_resp.status_code == 202
+        job_id = submit_resp.json()["job_id"]
+
+        status_resp = client.get(f"/api/v1/generations/{job_id}")
+        assert status_resp.status_code == 200
+        job_data = status_resp.json()
+        assert job_data["status"] == "completed"
+
+        glb_path = custom_dir / f"{job_id}.glb"
+        stats = verify_exported_glb(glb_path, expected_multi_part=True)
+        assert stats["scenes"] == 1
+        assert stats["meshes"] >= min_meshes
+        assert stats["nodes"] >= min_meshes
+        assert stats["materials"] >= min_materials
+        assert stats["triangles"] > 12
+
+        asset_resp = client.get(job_data["model_url"])
+        assert asset_resp.status_code == 200
+        assert asset_resp.content == glb_path.read_bytes()
+
+        json_len = struct.unpack("<I", asset_resp.content[12:16])[0]
+        gltf = json.loads(asset_resp.content[20 : 20 + json_len].decode("utf-8"))
+        node_names = {n.get("name") for n in gltf.get("nodes", [])}
+        for required in required_nodes:
+            assert required in node_names, f"Missing node '{required}' for {expected_category}"
+
+
+def test_placeholder_12_triangle_cube_cannot_be_marked_completed(tmp_path):
+    """Ensure a 12-triangle box returned for a complex category fails verification."""
+    from backend.app.services.pipeline_orchestrator import PipelineExecutionError
+
+    orch = GenerationPipelineOrchestrator(
+        job_service=generation_job_service,
+        output_dir=tmp_path / "assets",
+    )
+    job = generation_job_service.create_job(
+        prompt=EXACT_REPRO_HYPERCAR_PROMPT,
+        output_format=OutputFormat.GLB,
+    )
+    fake_cube = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+
+    with patch.object(SyntheticGeometryAdapter, "generate_scene", return_value=fake_cube):
+        with pytest.raises(PipelineExecutionError, match="12-triangle placeholder"):
+            orch.run_pipeline(job.job_id, job.prompt, OutputFormat.GLB, adapter_name="synthetic")
+
+    updated = generation_job_service.get_job(job.job_id)
+    assert updated.status.value == "failed"
+    assert updated.model_url is None
+
+
+@pytest.mark.parametrize(
+    "bad_bytes",
+    [
+        b"",
+        b"not a glb",
+        b"glTF\x02\x00\x00\x00\x14\x00\x00\x00\x00\x00\x00\x00JSON",
+    ],
+)
+def test_empty_or_corrupt_glb_cannot_be_marked_completed(tmp_path, bad_bytes):
+    from backend.app.services.pipeline_orchestrator import PipelineExecutionError
+
+    class BrokenExporter:
+        def export(self, mesh, file_format="glb", filename=None):
+            out = tmp_path / "assets" / f"{filename}.glb"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(bad_bytes)
+            return out
+
+    orch = GenerationPipelineOrchestrator(
+        job_service=generation_job_service,
+        output_dir=tmp_path / "assets",
+        exporter=BrokenExporter(),
+    )
+    job = generation_job_service.create_job(
+        prompt=EXACT_REPRO_HYPERCAR_PROMPT,
+        output_format=OutputFormat.GLB,
+    )
+
+    with pytest.raises(PipelineExecutionError, match="Exported GLB file"):
+        orch.run_pipeline(job.job_id, job.prompt, OutputFormat.GLB, adapter_name="synthetic")
+
+    updated = generation_job_service.get_job(job.job_id)
+    assert updated.status.value == "failed"
+    assert updated.model_url is None

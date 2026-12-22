@@ -60,7 +60,9 @@ export function ViewerErrorState({ error, onRetry, onFallback }) {
   const errorMessage = isStructured ? error.message : error
 
   const badgeLabel =
-    errorType === 'unsupported'
+    errorType === 'unavailable'
+      ? 'Service Unavailable'
+      : errorType === 'unsupported'
       ? 'Unsupported Model'
       : errorType === 'download'
       ? 'Failed Download'
@@ -69,7 +71,9 @@ export function ViewerErrorState({ error, onRetry, onFallback }) {
       : 'Model Load Error'
 
   const heading =
-    errorType === 'unsupported'
+    errorType === 'unavailable'
+      ? 'Generation engine unavailable'
+      : errorType === 'unsupported'
       ? 'Unsupported 3D model format'
       : 'Failed to load 3D model'
 
