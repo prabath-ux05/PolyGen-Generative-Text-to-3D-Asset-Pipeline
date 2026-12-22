@@ -446,3 +446,73 @@ def test_integrity_checker_runs_after_export(setup_generator):
     assert len(calls) == 1
     assert calls[0] == result.output_path
     assert result.export_integrity.valid is True
+
+
+# DAY 21 - GENERATION AUDIT INTEGRATION TESTS
+
+def test_successful_generation_records_audit_events(setup_generator):
+    generator, _, _, _ = setup_generator
+
+    result = generator.generate("A wooden chair")
+
+    events = generator.audit_log.read_all()
+
+    assert len(events) == 2
+    assert events[0]["event_type"] == "generation_started"
+    assert events[0]["status"] == "started"
+    assert events[1]["event_type"] == "generation_completed"
+    assert events[1]["status"] == "success"
+    assert events[0]["run_id"] == events[1]["run_id"]
+    assert events[1]["output_path"] == str(result.output_path)
+    assert events[0]["prompt"] == "A wooden chair"
+
+
+def test_failed_generation_records_audit_event(setup_generator):
+    generator, _, _, _ = setup_generator
+
+    def failing_generation(prompt, components):
+        raise RuntimeError("Audit test inference failure")
+
+    with pytest.raises(GenerationError):
+        generator.generate(
+            "A wooden chair",
+            generation_fn=failing_generation,
+        )
+
+    events = generator.audit_log.read_all()
+
+    assert len(events) == 2
+    assert events[0]["event_type"] == "generation_started"
+    assert events[1]["event_type"] == "generation_failed"
+    assert events[1]["status"] == "failed"
+    assert events[0]["run_id"] == events[1]["run_id"]
+    assert "Audit test inference failure" in events[1]["error_message"]
+    assert events[1]["stage"] == "model_inference"
+
+
+def test_invalid_prompt_records_failed_audit_event(setup_generator):
+    generator, _, _, _ = setup_generator
+
+    with pytest.raises(GenerationError):
+        generator.generate("")
+
+    events = generator.audit_log.read_all()
+
+    assert len(events) == 2
+    assert events[0]["event_type"] == "generation_started"
+    assert events[1]["event_type"] == "generation_failed"
+    assert events[1]["stage"] == "prompt_processing"
+
+
+def test_audit_failure_does_not_break_generation(setup_generator):
+    generator, _, _, _ = setup_generator
+
+    class BrokenAuditLog:
+        def append(self, event):
+            raise OSError("Audit storage unavailable")
+
+    generator.audit_log = BrokenAuditLog()
+
+    result = generator.generate("A wooden chair")
+
+    assert result.output_path.exists()
