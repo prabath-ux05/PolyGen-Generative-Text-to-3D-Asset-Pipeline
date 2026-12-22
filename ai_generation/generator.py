@@ -1,6 +1,7 @@
 """Coordinate the complete text-to-3D generation workflow."""
 
 from dataclasses import dataclass
+from uuid import uuid4
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -13,6 +14,7 @@ from ai_generation.asset_integrity import (
     ExportIntegrityError,
 )
 from ai_generation.generation_metadata import GenerationMetadata
+from ai_generation.generation_audit import GenerationAuditLog
 from ai_generation.performance_monitor import PerformanceMonitor
 from ai_generation.generation_validator import MeshValidator
 from ai_generation.config import GenerationConfig
@@ -65,6 +67,7 @@ class TextTo3DGenerator:
         config: Optional[GenerationConfig] = None,
         inference_adapter=None,
         export_integrity_checker=None,
+        audit_log=None,
     ):
         self.config = config or GenerationConfig.from_env()
         self.model_manager = model_manager or ModelManager(
@@ -98,6 +101,37 @@ class TextTo3DGenerator:
         self.export_integrity_checker = (
             export_integrity_checker or ExportIntegrityChecker()
         )
+        self.audit_log = audit_log or GenerationAuditLog(
+            self.metadata_directory / "generation_audit.jsonl"
+        )
+
+    def _record_audit_event(
+        self,
+        run_id,
+        event_type,
+        status,
+        stage,
+        prompt=None,
+        output_path=None,
+        error_code=None,
+        error_message=None,
+    ):
+        """Write an audit event without affecting generation."""
+        try:
+            event = GenerationAuditLog.create_event(
+                run_id=run_id,
+                event_type=event_type,
+                status=status,
+                stage=stage,
+                prompt=prompt,
+                output_path=output_path,
+                error_code=error_code,
+                error_message=error_message,
+            )
+            self.audit_log.append(event)
+        except Exception:
+            # Audit storage must never hide a generation result or error.
+            pass
 
     def generate(
         self,
@@ -114,6 +148,15 @@ class TextTo3DGenerator:
         stage = "prompt_processing"
 
         self.performance_monitor.start()
+        run_id = str(uuid4())
+        audit_prompt = str(prompt) if prompt is not None else None
+        self._record_audit_event(
+            run_id=run_id,
+            event_type="generation_started",
+            status="started",
+            stage=stage,
+            prompt=audit_prompt,
+        )
 
         try:
             processed = self.prompt_processor.process_prompt(prompt)
@@ -200,6 +243,14 @@ class TextTo3DGenerator:
 
             stage = "metadata_saving"
             metadata.save(self.metadata_directory)
+            self._record_audit_event(
+                run_id=run_id,
+                event_type="generation_completed",
+                status="success",
+                stage="completed",
+                prompt=processed.cleaned_prompt,
+                output_path=output_path,
+            )
 
             return GenerationResult(
                 output_path=output_path,
@@ -230,6 +281,20 @@ class TextTo3DGenerator:
                 exc,
                 stage=stage,
                 context={"model": self.MODEL_NAME},
+            )
+
+            error_code = getattr(error, "code", None)
+            error_code = getattr(error_code, "value", error_code)
+            self._record_audit_event(
+                run_id=run_id,
+                event_type="generation_failed",
+                status="failed",
+                stage=getattr(error, "stage", None) or stage,
+                prompt=audit_prompt,
+                error_code=(
+                    str(error_code) if error_code is not None else None
+                ),
+                error_message=str(error),
             )
 
             if error is exc:
